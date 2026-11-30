@@ -1,4 +1,4 @@
-name: Release Hunbatz All Platforms
+name: Release Hunbatz All 6 Platforms (Tauri v2)
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  # 1. Android & Chromebook Signed Universal APK (ARM64 + x86_64)
+  # 1. Android & Chromebook Universal Signed APK (ARM64 + x86_64)
   android:
     name: Android & Chromebook APK
     runs-on: ubuntu-latest
@@ -21,15 +21,21 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Install Tauri CLI, Dependencies & Generate Icons
+      - name: Install Tauri CLI, Dependencies & Generate App Icons
         run: |
           bun install
           bun add -D @tauri-apps/cli@latest
-          ICON_SRC=$(find public -maxdepth 2 -type f \( -name "app-icon.*" -o -name "*.jpg" -o -name "*.png" \) | head -n 1)
-          if [ -z "$ICON_SRC" ]; then
-            ICON_SRC=$(find . -maxdepth 3 -name "krita_tip_001.png" | head -n 1)
+          if [ -f "public/app-icon.png" ]; then
+            bunx tauri icon "public/app-icon.png"
+          elif [ -f "public/New Project.png" ]; then
+            bunx tauri icon "public/New Project.png"
+          elif [ -f "public/New Project.ico" ]; then
+            sudo apt-get update && sudo apt-get install -y imagemagick
+            convert "public/New Project.ico[0]" public/app-icon.png
+            bunx tauri icon "public/app-icon.png"
+          else
+            bunx tauri icon "Hunbatz local content/brush tips/krita_tip_001.png"
           fi
-          bunx tauri icon "$ICON_SRC"
 
       - name: Setup Java 17 & Android SDK
         uses: actions/setup-java@v4
@@ -58,7 +64,7 @@ jobs:
           bunx tauri android init --ci
           bunx tauri android build --apk --target aarch64 --target x86_64
 
-      - name: Sign Universal APK for Samsung Galaxy & Chromebook
+      - name: Sign Universal APK for Galaxy & Chromebook
         run: |
           mkdir -p release-out
           RAW_APK=$(find src-tauri/gen/android/app/build/outputs/apk/universal/release -name "*.apk" | head -n 1)
@@ -102,15 +108,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
-      - name: Install Frontend, Tauri CLI & Generate Icons
+      - name: Install Frontend, Tauri CLI & Generate App Icons
+        shell: bash
         run: |
           bun install
           bun add -D @tauri-apps/cli@latest
-          ICON_SRC=$(find public -maxdepth 2 -type f \( -name "app-icon.*" -o -name "*.jpg" -o -name "*.png" \) | head -n 1)
-          if [ -z "$ICON_SRC" ]; then
-            ICON_SRC=$(find . -maxdepth 3 -name "krita_tip_001.png" | head -n 1)
+          if [ -f "public/app-icon.png" ]; then
+            bunx tauri icon "public/app-icon.png"
+          elif [ -f "public/New Project.png" ]; then
+            bunx tauri icon "public/New Project.png"
+          else
+            bunx tauri icon "Hunbatz local content/brush tips/krita_tip_001.png"
           fi
-          bunx tauri icon "$ICON_SRC"
 
       - name: Build Tauri Desktop App
         uses: tauri-apps/tauri-action@v0
@@ -146,15 +155,17 @@ jobs:
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
 
-      - name: Install Frontend, Tauri CLI & Generate Icons
+      - name: Install Frontend, Tauri CLI & Generate App Icons
         run: |
           bun install
           bun add -D @tauri-apps/cli@latest
-          ICON_SRC=$(find public -maxdepth 2 -type f \( -name "app-icon.*" -o -name "*.jpg" -o -name "*.png" \) | head -n 1)
-          if [ -z "$ICON_SRC" ]; then
-            ICON_SRC=$(find . -maxdepth 3 -name "krita_tip_001.png" | head -n 1)
+          if [ -f "public/app-icon.png" ]; then
+            bunx tauri icon "public/app-icon.png"
+          elif [ -f "public/New Project.png" ]; then
+            bunx tauri icon "public/New Project.png"
+          else
+            bunx tauri icon "Hunbatz local content/brush tips/krita_tip_001.png"
           fi
-          bunx tauri icon "$ICON_SRC"
 
       - name: Initialize & Build Tauri iOS App
         run: |
@@ -203,5 +214,10 @@ jobs:
         with:
           name: Hunbatz Artwork Studio ${{ github.ref_name }}
           body: |
-            Automated builds for Windows, Linux, macOS, Android/Chromebook, and iOS/iPadOS.
+            Full cross-platform release for:
+            - **Android & Chromebook:** `Hunbatz-Studio-Android-Chromebook-Universal.apk` (Signed ARM64 + x86_64)
+            - **Windows:** `.exe` & `.msi`
+            - **Linux:** `.AppImage` & `.deb`
+            - **macOS:** `.dmg`
+            - **iOS & iPadOS:** `Hunbatz-Studio-iOS-iPadOS-Unsigned.ipa` (Sideload via AltStore / SideStore / Sideloadly)
           files: release-assets/*
