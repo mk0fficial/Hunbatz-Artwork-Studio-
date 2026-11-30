@@ -112,12 +112,12 @@ jobs:
   # 2. Android (.apk)
   android:
     name: Android APK
-    needs: [build-frontend]
+    needs: build-frontend
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download Frontend Dist into Android Assets
+      - name: Download Built Studio Web Assets
         uses: actions/download-artifact@v4
         with:
           name: web-dist
@@ -139,7 +139,7 @@ jobs:
         with:
           packages: 'platform-tools'
 
-      - name: Install NDK & Build Rust .so
+      - name: Install NDK & Build Rust .so (ARM64 + x86_64)
         run: |
           sdkmanager --install "ndk;27.1.12297006"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> $GITHUB_ENV
@@ -149,20 +149,17 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Unsigned Release APK
+      - name: Build Signed Universal Release APK
         working-directory: android
-        run: gradle assembleRelease
-
-      - name: Rename & Upload Android APK
         run: |
-          mkdir -p release-out
-          cp android/app/build/outputs/apk/release/*.apk release-out/Hunbatz-Studio-Android-Universal.apk
+          gradle assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../Hunbatz-Studio-Android-Universal.apk
 
       - name: Upload Android Release Asset
         uses: actions/upload-artifact@v4
         with:
           name: release-android
-          path: release-out/*.apk
+          path: Hunbatz-Studio-Android-Universal.apk
 
   # 3. iOS & iPadOS (.ipa)
   apple:
