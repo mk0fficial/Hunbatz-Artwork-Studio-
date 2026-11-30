@@ -1,8 +1,7 @@
-name: Build Hunbatz All Platforms
+name: Release Hunbatz All 6 Platforms (Tauri v2)
 
 on:
   push:
-    branches: [ main ]
     tags:
       - 'v*'
   workflow_dispatch:
@@ -11,21 +10,10 @@ permissions:
   contents: write
 
 jobs:
-  # 1. Windows, Linux, and macOS Desktop Executables
-  desktop:
-    name: Desktop (${{ matrix.platform }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: windows-x64
-            os: windows-latest
-          - platform: linux-x64
-            os: ubuntu-22.04
-          - platform: macos-arm64
-            os: macos-latest
-
-    runs-on: ${{ matrix.os }}
+  # 1. Android & Chromebook Universal Signed APK (ARM64 + x86_64)
+  android:
+    name: Android & Chromebook APK
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -33,17 +21,96 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Install Rust
+      - name: Install Tauri CLI & Frontend Dependencies
+        run: |
+          bun install
+          bun add -D @tauri-apps/cli@latest
+
+      - name: Generate App Icons from HB Emblem
+        run: |
+          ICON_SRC=$(find public -maxdepth 2 -type f \( -name "app-icon.*" -o -name "*.jpg" -o -name "*.png" \) | head -n 1)
+          if [ -z "$ICON_SRC" ]; then
+            ICON_SRC=$(find . -maxdepth 3 -name "krita_tip_001.png" | head -n 1)
+          fi
+          bunx tauri icon "$ICON_SRC"
+
+      - name: Setup Java 17 & Android SDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Rust Android Targets
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Install NDK 27
+        run: |
+          sdkmanager --install "ndk;27.1.12297006"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> $GITHUB_ENV
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> $GITHUB_ENV
+
+      - name: Initialize Tauri Android & Build Universal APK
+        run: |
+          bunx tauri android init --ci
+          bunx tauri android build --apk --target aarch64 --target x86_64
+
+      - name: Sign Universal APK for Samsung Galaxy & Chromebook
+        run: |
+          mkdir -p release-out
+          RAW_APK=$(find src-tauri/gen/android/app/build/outputs/apk/universal/release -name "*.apk" | head -n 1)
+          keytool -genkey -v -keystore release.keystore -alias hunbatz -keyalg RSA -keysize 2048 -validity 10000 -storepass hunbatz123 -keypass hunbatz123 -dname "CN=Hunbatz Studio, OU=Art, O=Hunbatz, L=Toronto, S=ON, C=CA"
+          BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" aligned.apk
+          "$BUILD_TOOLS/apksigner" sign --ks release.keystore --ks-pass pass:hunbatz123 --key-pass pass:hunbatz123 --out release-out/Hunbatz-Studio-Android-Chromebook-Universal.apk aligned.apk
+
+      - name: Upload Android & Chromebook APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: release-out/*.apk
+
+  # 2. Windows, Linux & macOS Installers
+  desktop:
+    name: Desktop (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+          - platform: ubuntu-22.04
+          - platform: macos-latest
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: dtolnay/rust-toolchain@stable
 
       - name: Install Linux Dependencies
-        if: runner.os == 'Linux'
+        if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
-      - name: Install Frontend Packages
-        run: bun install
+      - name: Install Frontend, Tauri CLI & Generate Icons
+        run: |
+          bun install
+          bun add -D @tauri-apps/cli@latest
+          ICON_SRC=$(find public -maxdepth 2 -type f \( -name "app-icon.*" -o -name "*.jpg" -o -name "*.png" \) | head -n 1)
+          if [ -z "$ICON_SRC" ]; then
+            ICON_SRC=$(find . -maxdepth 3 -name "krita_tip_001.png" | head -n 1)
+          fi
+          bunx tauri icon "$ICON_SRC"
 
       - name: Build Tauri Desktop App
         uses: tauri-apps/tauri-action@v0
@@ -63,52 +130,8 @@ jobs:
             src-tauri/target/release/bundle/appimage/*.AppImage
             src-tauri/target/release/bundle/dmg/*.dmg
 
-  # 2. Android APK (Samsung Galaxy Phones, Galaxy Tabs & Chromebooks)
-  android:
-    name: Android APK
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install Rust Android Targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,x86_64-linux-android
-
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v4
-
-      - name: Install NDK
-        run: |
-          sdkmanager --install "ndk;27.1.12297006"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> $GITHUB_ENV
-
-      - name: Install Packages & Initialize Android Project
-        run: |
-          bun install
-          bunx tauri android init
-
-      - name: Build Signed Debug/Sideload APK
-        run: bunx tauri android build --apk --debug
-
-      - name: Upload Android APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-android
-          path: src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk
-
-  # 3. iOS & iPadOS IPA
-  ios:
+  # 3. iOS & iPadOS Unsigned IPA
+  apple:
     name: iOS & iPadOS IPA
     runs-on: macos-latest
     steps:
@@ -118,31 +141,72 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Install Rust iOS Target
+      - name: Install Rust iOS Targets
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
 
-      - name: Install Packages & Initialize iOS Project
+      - name: Install Frontend, Tauri CLI & Generate Icons
         run: |
           bun install
-          bunx tauri ios init
+          bun add -D @tauri-apps/cli@latest
+          ICON_SRC=$(find public -maxdepth 2 -type f \( -name "app-icon.*" -o -name "*.jpg" -o -name "*.png" \) | head -n 1)
+          if [ -z "$ICON_SRC" ]; then
+            ICON_SRC=$(find . -maxdepth 3 -name "krita_tip_001.png" | head -n 1)
+          fi
+          bunx tauri icon "$ICON_SRC"
 
-      - name: Build Unsigned iOS App
-        run: bunx tauri ios build --export-method development --ci || true
+      - name: Initialize & Build Tauri iOS App
+        run: |
+          bunx tauri ios init --ci
+          bun run build
+          XCODE_PROJ=$(find src-tauri/gen/apple -maxdepth 2 -name "*.xcodeproj" | head -n 1)
+          SCHEME_NAME=$(xcodebuild -list -project "$XCODE_PROJ" | awk '/Schemes:/{getline; print; exit}' | xargs)
+          xcodebuild -project "$XCODE_PROJ" \
+            -scheme "$SCHEME_NAME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CONFIGURATION_BUILD_DIR=$PWD/build-ios
 
-      - name: Package Unsigned IPA
+      - name: Package Unsigned .ipa
         run: |
           mkdir -p release-out/Payload
-          APP_PATH=$(find src-tauri/gen/apple/build -name "*.app" | head -n 1)
-          if [ -n "$APP_PATH" ]; then
-            cp -r "$APP_PATH" release-out/Payload/
-            (cd release-out && zip -r Hunbatz-Studio-iOS-iPadOS.ipa Payload)
-          fi
+          APP_PATH=$(find build-ios -maxdepth 2 -name "*.app" | head -n 1)
+          cp -r "$APP_PATH" release-out/Payload/
+          (cd release-out && zip -r Hunbatz-Studio-iOS-iPadOS-Unsigned.ipa Payload && rm -rf Payload)
 
-      - name: Upload iOS IPA
-        if: hashFiles('release-out/*.ipa') != ''
+      - name: Upload iOS & iPadOS IPA
         uses: actions/upload-artifact@v4
         with:
           name: release-ios
           path: release-out/*.ipa
+
+  # 4. Publish All 6 Platform Installers to GitHub Releases on Tag Push
+  publish-release:
+    name: Publish GitHub Release
+    needs: [android, desktop, apple]
+    if: always() && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Built Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Upload All Installers to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Hunbatz Artwork Studio ${{ github.ref_name }}
+          body: |
+            Full cross-platform release for:
+            - **Android & Chromebook:** `Hunbatz-Studio-Android-Chromebook-Universal.apk` (Signed ARM64 + x86_64)
+            - **Windows:** `.exe` & `.msi`
+            - **Linux:** `.AppImage` & `.deb`
+            - **macOS:** `.dmg`
+            - **iOS & iPadOS:** `Hunbatz-Studio-iOS-iPadOS-Unsigned.ipa` (Sideload via AltStore / SideStore / Sideloadly)
+          files: release-assets/*
