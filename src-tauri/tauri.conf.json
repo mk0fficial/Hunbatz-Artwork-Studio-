@@ -26,6 +26,9 @@
     "targets": "all",
     "android": {
       "minSdkVersion": 28
+    },
+    "iOS": {
+      "minimumSystemVersion": "15.0"
     }
   }
 }
