@@ -21,6 +21,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // Signs the release APK so Galaxy phones/tabs & Chromebooks allow installing it
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
