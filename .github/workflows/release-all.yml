@@ -1,4 +1,4 @@
-name: Release Hunbatz All Platforms (Tauri v2)
+name: Release Hunbatz All 6 Platforms (Tauri v2)
 
 on:
   push:
@@ -38,7 +38,7 @@ jobs:
         with:
           packages: 'platform-tools'
 
-      - name: Install Android NDK & Rust Targets
+      - name: Install Rust Android Targets
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android
@@ -69,7 +69,55 @@ jobs:
           name: release-android
           path: release-out/*.apk
 
-  # 2. Windows, Linux & macOS Installers
+  # 2. iOS & iPadOS Unsigned IPA (via Tauri v2 iOS)
+  apple:
+    name: iOS & iPadOS IPA
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install Rust iOS Targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Install Tauri CLI & Frontend Dependencies
+        run: |
+          bun install
+          bun add -D @tauri-apps/cli@latest
+
+      - name: Initialize & Build Tauri iOS App
+        run: |
+          bunx tauri ios init --ci
+          bun run build
+          xcodebuild -project src-tauri/gen/apple/hunbatz-artwork-studio.xcodeproj \
+            -scheme hunbatz-artwork-studio_iOS \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CONFIGURATION_BUILD_DIR=$PWD/build-ios
+
+      - name: Package Unsigned .ipa
+        run: |
+          mkdir -p release-out/Payload
+          APP_PATH=$(find build-ios -maxdepth 2 -name "*.app" | head -n 1)
+          cp -r "$APP_PATH" release-out/Payload/
+          (cd release-out && zip -r Hunbatz-Studio-iOS-iPadOS-Unsigned.ipa Payload && rm -rf Payload)
+
+      - name: Upload iOS & iPadOS IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-ios
+          path: release-out/*.ipa
+
+  # 3. Windows, Linux & macOS Installers
   desktop:
     name: Desktop (${{ matrix.platform }})
     strategy:
@@ -107,20 +155,20 @@ jobs:
         with:
           uploadPlainBinary: true
 
-  # 3. Publish GitHub Release with Android/Chromebook APK on Tag Push
+  # 4. Attach Mobile Assets to GitHub Release on Tag Push
   publish-release:
-    name: Attach APK to GitHub Release
-    needs: [android, desktop]
+    name: Attach Mobile Builds to Release
+    needs: [android, apple, desktop]
     if: always() && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - name: Download Android APK
+      - name: Download Android & iOS Artifacts
         uses: actions/download-artifact@v4
         with:
-          name: release-android
           path: release-assets
+          merge-multiple: true
 
-      - name: Upload APK to Release
+      - name: Upload APK & IPA to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: release-assets/*
