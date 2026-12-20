@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   Layer,
   ToolType,
@@ -16,14 +16,16 @@ import {
 } from './types/canvas';
 import { DEFAULT_BRUSHES, hydrateBrush, saveBrushFolders } from './constants/brushes';
 import { fetchLocalBrushes, saveLocalBrush, deleteLocalBrush, syncAllToLocalContent } from './services/localContentService';
-import { HeaderBar } from './components/HeaderBar';
+import { HeaderBar, WorkspaceMode } from './components/HeaderBar';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
+import { StudioCommand } from './utils/commandRegistry';
 import { SidebarControls } from './components/SidebarControls';
 import { CanvasWorkspace } from './components/CanvasWorkspace';
 import { ColorStudio } from './components/ColorStudio';
 import { LayersPanel } from './components/LayersPanel';
 import { BrushLibrary } from './components/BrushLibrary';
 import { BrushStudioModal } from './components/BrushStudioModal';
-import { BrushTipGizmo } from './components/BrushTipGizmo';
+import { PenWidget } from './components/PenWidget';
 import { universalToBrush } from './types/brush';
 import { ActionsModal } from './components/ActionsModal';
 import { Settings2 } from 'lucide-react';
@@ -50,6 +52,14 @@ import { getCanvasCompositeOperation } from './utils/blendModes';
 import { GradientEditorModal } from './components/GradientEditorModal';
 import { GRADIENT_MAP_PRESETS, applyGradientMapToImageData } from './utils/canvasAdjustments';
 import { renderFastAdjustmentLayer } from './utils/adjustments';
+import { createDefaultRelightSettings } from './utils/relightEngine';
+import {
+  HistoryEntry,
+  createPixelDeltaEntry,
+  createStructuralEntry,
+  applyHistoryTransition,
+  trimHistoryStack,
+} from './utils/historyEngine';
 import { VectorPenToolbar, VectorToolSubMode } from './components/VectorPenToolbar';
 import {
   exportAsPng,
@@ -603,7 +613,29 @@ export default function App() {
     return 'auto';
   });
 
-  const effectiveDeviceMode = deviceMode === 'auto' ? detectDefaultDeviceMode() : deviceMode;
+  const [windowWidth, setWindowWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
+
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('painting');
+  const [isStudioCommandPaletteOpen, setIsStudioCommandPaletteOpen] = useState<boolean>(false);
+
+  const effectiveDeviceMode =
+    workspaceMode === 'mobile'
+      ? 'phone'
+      : deviceMode === 'auto'
+      ? windowWidth < 640
+        ? 'phone'
+        : windowWidth < 1024
+        ? 'tablet'
+        : 'pc'
+      : deviceMode;
 
   const [uiScale, setUiScale] = useState<number>(() => {
     try {
@@ -901,9 +933,9 @@ export default function App() {
     }
   }, [brushes, showToast]);
 
-  // Full-State Undo / Redo History Stack
-  const historyStackRef = useRef<{ layersSnapshot: Layer[]; activeLayerId: string }[]>([]);
-  const redoStackRef = useRef<{ layersSnapshot: Layer[]; activeLayerId: string }[]>([]);
+  // Memory-Smart Delta + Structural Undo / Redo History Stack
+  const historyStackRef = useRef<HistoryEntry[]>([]);
+  const redoStackRef = useRef<HistoryEntry[]>([]);
   const [historyVersion, setHistoryVersion] = useState(0);
 
   // Time-Lapse recorded strokes
@@ -1023,81 +1055,82 @@ export default function App() {
     ],
   });
 
-  // Push full layer array snapshot to Undo history (scaled by ramProfile)
-  const handlePushHistory = useCallback(() => {
-    if (layers.length === 0) return;
-    const snapshot = {
-      layersSnapshot: layers.map(cloneLayerSnapshot),
-      activeLayerId,
-    };
-    historyStackRef.current.push(snapshot);
-    const maxHistory = ramProfile === 'low' ? 10 : ramProfile === 'power' ? 60 : 25;
-    while (historyStackRef.current.length > maxHistory) {
-      historyStackRef.current.shift();
-    }
-    redoStackRef.current = [];
-    setHistoryVersion((v) => v + 1);
-  }, [layers, activeLayerId, ramProfile]);
+  // Push targeted single-layer pixel delta OR structural layer snapshot to Undo history
+  const handlePushHistory = useCallback(
+    (deltaLayerId?: string, isMaskDelta = false) => {
+      if (layers.length === 0) return;
 
-  // Undo Handler
+      let entry: HistoryEntry | null = null;
+      if (deltaLayerId) {
+        entry = createPixelDeltaEntry(layers, deltaLayerId, activeLayerId, isMaskDelta);
+      }
+      if (!entry) {
+        entry = createStructuralEntry(layers, activeLayerId, cloneLayerSnapshot);
+      }
+
+      historyStackRef.current.push(entry);
+      const maxHistory = ramProfile === 'low' ? 15 : ramProfile === 'power' ? 80 : 40;
+      const maxMegabytes = ramProfile === 'low' ? 120 : ramProfile === 'power' ? 600 : 280;
+      trimHistoryStack(historyStackRef.current, maxHistory, maxMegabytes);
+      redoStackRef.current = [];
+      setHistoryVersion((v) => v + 1);
+    },
+    [layers, activeLayerId, ramProfile]
+  );
+
+  // Undo Handler (supports both O(1) pixel deltas and structural snapshots)
   const handleUndo = useCallback(() => {
     if (historyStackRef.current.length === 0) return;
-    const currentSnapshot = {
-      layersSnapshot: layers.map(cloneLayerSnapshot),
+    const prevEntry = historyStackRef.current.pop()!;
+    const { nextLayers, nextActiveLayerId, inverseEntry } = applyHistoryTransition(
+      layers,
       activeLayerId,
-    };
-    redoStackRef.current.push(currentSnapshot);
-    const maxRedo = ramProfile === 'low' ? 5 : ramProfile === 'power' ? 30 : 15;
-    while (redoStackRef.current.length > maxRedo) {
-      redoStackRef.current.shift();
-    }
+      prevEntry,
+      cloneLayerSnapshot
+    );
 
-    const prevSnapshot = historyStackRef.current.pop()!;
-    const restoredLayers = prevSnapshot.layersSnapshot.map(cloneLayerSnapshot);
-    setLayers(restoredLayers);
+    redoStackRef.current.push(inverseEntry);
+    const maxRedo = ramProfile === 'low' ? 10 : ramProfile === 'power' ? 40 : 20;
+    const maxMegabytes = ramProfile === 'low' ? 80 : ramProfile === 'power' ? 320 : 160;
+    trimHistoryStack(redoStackRef.current, maxRedo, maxMegabytes);
 
-    if (
-      prevSnapshot.activeLayerId &&
-      restoredLayers.some((l) => l.id === prevSnapshot.activeLayerId)
-    ) {
-      setActiveLayerId(prevSnapshot.activeLayerId);
-    } else if (restoredLayers.length > 0) {
-      setActiveLayerId(restoredLayers[restoredLayers.length - 1].id);
+    setLayers(nextLayers);
+    if (nextActiveLayerId && nextLayers.some((l) => l.id === nextActiveLayerId)) {
+      setActiveLayerId(nextActiveLayerId);
+    } else if (nextLayers.length > 0) {
+      setActiveLayerId(nextLayers[nextLayers.length - 1].id);
     }
 
     setHistoryVersion((v) => v + 1);
     showToast('Undo');
   }, [layers, activeLayerId, ramProfile, showToast]);
 
-  // Redo Handler
+  // Redo Handler (supports both O(1) pixel deltas and structural snapshots)
   const handleRedo = useCallback(() => {
     if (redoStackRef.current.length === 0) return;
-    const currentSnapshot = {
-      layersSnapshot: layers.map(cloneLayerSnapshot),
+    const nextEntry = redoStackRef.current.pop()!;
+    const { nextLayers, nextActiveLayerId, inverseEntry } = applyHistoryTransition(
+      layers,
       activeLayerId,
-    };
-    historyStackRef.current.push(currentSnapshot);
-    const maxHistory = ramProfile === 'low' ? 10 : ramProfile === 'power' ? 60 : 25;
-    while (historyStackRef.current.length > maxHistory) {
-      historyStackRef.current.shift();
-    }
+      nextEntry,
+      cloneLayerSnapshot
+    );
 
-    const nextSnapshot = redoStackRef.current.pop()!;
-    const restoredLayers = nextSnapshot.layersSnapshot.map(cloneLayerSnapshot);
-    setLayers(restoredLayers);
+    historyStackRef.current.push(inverseEntry);
+    const maxHistory = ramProfile === 'low' ? 15 : ramProfile === 'power' ? 80 : 40;
+    const maxMegabytes = ramProfile === 'low' ? 120 : ramProfile === 'power' ? 600 : 280;
+    trimHistoryStack(historyStackRef.current, maxHistory, maxMegabytes);
 
-    if (
-      nextSnapshot.activeLayerId &&
-      restoredLayers.some((l) => l.id === nextSnapshot.activeLayerId)
-    ) {
-      setActiveLayerId(nextSnapshot.activeLayerId);
-    } else if (restoredLayers.length > 0) {
-      setActiveLayerId(restoredLayers[restoredLayers.length - 1].id);
+    setLayers(nextLayers);
+    if (nextActiveLayerId && nextLayers.some((l) => l.id === nextActiveLayerId)) {
+      setActiveLayerId(nextActiveLayerId);
+    } else if (nextLayers.length > 0) {
+      setActiveLayerId(nextLayers[nextLayers.length - 1].id);
     }
 
     setHistoryVersion((v) => v + 1);
     showToast('Redo');
-  }, [layers, activeLayerId, showToast]);
+  }, [layers, activeLayerId, ramProfile, showToast]);
 
   // Convert active Shape into an editable Vector Layer with plotted nodes
   const handleConvertShapeToVectorLayer = useCallback(() => {
@@ -2075,6 +2108,12 @@ export default function App() {
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsStudioCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault();
         if (activeLayerId) {
@@ -2205,6 +2244,7 @@ export default function App() {
             setIsQuickMenuOpen(false);
             setIsJiggleEditMode(false);
             setIsCommandPaletteOpen(false);
+            setIsStudioCommandPaletteOpen(false);
             setIsActionsOpen(false);
             setIsPrefsTabActive(false);
             setIsBrushLibraryOpen(false);
@@ -2317,7 +2357,7 @@ export default function App() {
     showToast('Editing Layer Mask: Paint with black/eraser to hide, white to reveal');
   };
 
-  const handleAddLayerMask = (layerId: string) => {
+  const handleAddLayerMask = (layerId: string, customMaskCanvas?: HTMLCanvasElement) => {
     const target = layers.find((l) => l.id === layerId);
     if (!target) return;
     handlePushHistory();
@@ -2326,10 +2366,13 @@ export default function App() {
     maskCanvas.height = activeArtwork.height;
     const mCtx = maskCanvas.getContext('2d', { willReadFrequently: true })!;
 
-    if (currentSelection?.isActive && currentSelection.maskCanvas) {
+    const activeSelCanvas = customMaskCanvas || (currentSelection?.isActive ? currentSelection.maskCanvas : null);
+
+    if (activeSelCanvas) {
+      // Reveal selected area and hide unselected area
       mCtx.fillStyle = '#000000';
       mCtx.fillRect(0, 0, activeArtwork.width, activeArtwork.height);
-      mCtx.drawImage(currentSelection.maskCanvas, 0, 0);
+      mCtx.drawImage(activeSelCanvas, 0, 0);
       setClearSelectionSignal((s) => s + 1);
       setCurrentSelection(null);
       showToast(`Created Layer Mask from selection for "${target.name}"`);
@@ -2344,7 +2387,7 @@ export default function App() {
     thumb.height = 64;
     thumb.getContext('2d')?.drawImage(maskCanvas, 0, 0, 64, 64);
 
-    target.mask = {
+    const newMask = {
       id: `mask_${Date.now()}`,
       canvas: maskCanvas,
       ctx: mCtx,
@@ -2355,7 +2398,9 @@ export default function App() {
       feather: 0,
     };
 
-    setLayers([...layers]);
+    setLayers((prev) =>
+      prev.map((l) => (l.id === layerId ? { ...l, mask: newMask } : l))
+    );
     setActiveLayerId(layerId);
     setActiveMaskLayerId(layerId);
     if (activeTool === 'select') {
@@ -2894,14 +2939,345 @@ export default function App() {
     );
   };
 
+  // Workspace Mode Switcher (Painting / 3D Relight Studio / Mobile Touch)
+  const handleSelectWorkspaceMode = (mode: WorkspaceMode) => {
+    setWorkspaceMode(mode);
+    setIsActionsOpen(false);
+    setIsBrushLibraryOpen(false);
+    setIsColorStudioOpen(false);
+    setIsShapesOpen(false);
+
+    if (mode === 'relighting') {
+      setIsLayersOpen(false);
+      const existingRelight = [...layers]
+        .reverse()
+        .find((l) => l.type === 'adjustment' && l.adjustmentConfig?.type === 'relight');
+      if (existingRelight) {
+        setActiveLayerId(existingRelight.id);
+        setDismissedAdjustmentBarLayerIds((prev) => {
+          const next = new Set(prev);
+          next.delete(existingRelight.id);
+          return next;
+        });
+        showToast('3D Relight PBR Studio active');
+      } else {
+        handleAddAdjustmentLayer('relight' as any);
+      }
+      return;
+    }
+
+    if (mode === 'painting') {
+      const current = layers.find((l) => l.id === activeLayerId);
+      if (current?.type === 'adjustment' && current.adjustmentConfig?.type === 'relight') {
+        setDismissedAdjustmentBarLayerIds((prev) => {
+          const next = new Set(prev);
+          next.add(current.id);
+          return next;
+        });
+        const paintable = [...layers].reverse().find((l) => l.type === 'raster' && l.visible);
+        if (paintable) setActiveLayerId(paintable.id);
+      }
+      setActiveTool('brush');
+      showToast('Painting Workspace');
+      return;
+    }
+
+    if (mode === 'mobile') {
+      showToast('Mobile Touch Workspace');
+    }
+  };
+
+  const studioCommands: StudioCommand[] = useMemo(
+    () => [
+      {
+        id: 'ws_painting',
+        title: 'Switch to Painting Workspace',
+        subtitle: 'Full brush & Pen Widget painting layout',
+        category: 'Workspace',
+        keywords: ['paint', 'draw', 'studio', 'mode'],
+        action: () => handleSelectWorkspaceMode('painting'),
+      },
+      {
+        id: 'ws_relight',
+        title: 'Switch to 3D Relight PBR Studio',
+        subtitle: 'Real-time Cook-Torrance PBR, Cast Shadows, Rim Light & IBL',
+        category: '3D Relight',
+        keywords: ['relight', '3d', 'pbr', 'shadows', 'depth', 'ibl', 'lighting'],
+        action: () => handleSelectWorkspaceMode('relighting'),
+      },
+      {
+        id: 'ws_mobile',
+        title: 'Switch to Mobile Touch Layout',
+        subtitle: 'Ergonomic compact toolbar & floating touch drawers',
+        category: 'Workspace',
+        keywords: ['mobile', 'phone', 'android', 'touch', 'compact'],
+        action: () => handleSelectWorkspaceMode('mobile'),
+      },
+      {
+        id: 'ws_zen',
+        title: 'Toggle Zen Fullscreen Mode',
+        subtitle: 'Hide all chrome for distraction-free painting',
+        category: 'Workspace',
+        keywords: ['zen', 'fullscreen', 'hide', 'ui'],
+        shortcut: 'Tab',
+        action: () => setIsZenMode((z) => !z),
+      },
+      {
+        id: 'tool_brush',
+        title: 'Paint Brush Tool',
+        category: 'Tools',
+        keywords: ['brush', 'paint', 'draw', 'pen'],
+        shortcut: 'B',
+        action: () => setActiveTool('brush'),
+      },
+      {
+        id: 'tool_smudge',
+        title: 'Smudge & Blend Tool',
+        category: 'Tools',
+        keywords: ['smudge', 'blend', 'finger'],
+        shortcut: 'S',
+        action: () => setActiveTool('smudge'),
+      },
+      {
+        id: 'tool_eraser',
+        title: 'Eraser Tool',
+        category: 'Tools',
+        keywords: ['eraser', 'erase', 'clear'],
+        shortcut: 'E',
+        action: () => setActiveTool('eraser'),
+      },
+      {
+        id: 'tool_select',
+        title: 'Selection Tool (Lasso / Rect / Ellipse)',
+        category: 'Tools',
+        keywords: ['select', 'lasso', 'marquee'],
+        action: () => setActiveTool('select'),
+      },
+      {
+        id: 'tool_transform',
+        title: 'Transform / Warp / Liquify Mesh',
+        category: 'Tools',
+        keywords: ['transform', 'scale', 'rotate', 'warp', 'distort'],
+        shortcut: 'V',
+        action: () => setActiveTool('transform'),
+      },
+      {
+        id: 'tool_eyedropper',
+        title: 'Toggle Color Eyedropper',
+        category: 'Tools',
+        keywords: ['eyedropper', 'sample', 'pick', 'color'],
+        shortcut: 'I',
+        action: () => setIsEyedropperActive((p) => !p),
+      },
+      {
+        id: 'panel_brushes',
+        title: 'Open Brush Library',
+        category: 'Tools',
+        keywords: ['brush', 'library', 'presets', 'folders'],
+        action: () => setIsBrushLibraryOpen(true),
+      },
+      {
+        id: 'panel_brush_studio',
+        title: 'Open Brush Studio Editor',
+        subtitle: 'Customize dual-brush, pressure curves, texture & dynamics',
+        category: 'Tools',
+        keywords: ['brush studio', 'editor', 'customize', 'tip'],
+        action: () => setIsBrushStudioOpen(true),
+      },
+      {
+        id: 'panel_layers',
+        title: 'Toggle Layers Panel',
+        category: 'Layers',
+        keywords: ['layers', 'blend', 'mask', 'stack'],
+        shortcut: 'L',
+        action: () => setIsLayersOpen((p) => !p),
+      },
+      {
+        id: 'panel_color',
+        title: 'Toggle Color Studio',
+        category: 'Tools',
+        keywords: ['color', 'wheel', 'palette', 'swatch'],
+        shortcut: 'C',
+        action: () => setIsColorStudioOpen((p) => !p),
+      },
+      {
+        id: 'panel_actions',
+        title: 'Open Studio Actions & Export',
+        category: 'Canvas',
+        keywords: ['actions', 'export', 'png', 'psd', 'settings', 'preferences'],
+        action: () => setIsActionsOpen(true),
+      },
+      {
+        id: 'panel_shapes',
+        title: 'Toggle Vector & Comic Shapes',
+        category: 'Tools',
+        keywords: ['shapes', 'vector', 'comic', 'speech'],
+        action: () => setIsShapesOpen((p) => !p),
+      },
+      {
+        id: 'adj_relight_new',
+        title: 'Add New 3D Relight PBR Layer',
+        subtitle: 'Non-destructive Depth Anything V3 + GGX PBR lighting layer',
+        category: '3D Relight',
+        keywords: ['relight', 'new', 'depth', '3d', 'shadow'],
+        action: () => {
+          setWorkspaceMode('relighting');
+          handleAddAdjustmentLayer('relight' as any);
+        },
+      },
+      {
+        id: 'adj_hsb',
+        title: 'Hue, Saturation & Brightness',
+        category: 'Adjustments & Filters',
+        keywords: ['hue', 'saturation', 'brightness', 'color'],
+        action: () => setActiveAdjustment('hue_saturation'),
+      },
+      {
+        id: 'adj_curves',
+        title: 'Curves Adjustment',
+        category: 'Adjustments & Filters',
+        keywords: ['curves', 'tone', 'contrast', 'levels'],
+        action: () => setActiveAdjustment('curves'),
+      },
+      {
+        id: 'adj_gradient_map',
+        title: 'Gradient Map',
+        category: 'Adjustments & Filters',
+        keywords: ['gradient', 'map', 'colorize'],
+        action: () => setActiveAdjustment('gradient_map'),
+      },
+      {
+        id: 'flt_bloom',
+        title: 'Bloom Glow (GPU Accelerated)',
+        category: 'Adjustments & Filters',
+        keywords: ['bloom', 'glow', 'gpu', 'filter'],
+        action: () => setActiveAdjustment('bloom'),
+      },
+      {
+        id: 'flt_chromatic',
+        title: 'Chromatic Aberration (GPU Accelerated)',
+        category: 'Adjustments & Filters',
+        keywords: ['chromatic', 'aberration', 'dispersion', 'gpu'],
+        action: () => setActiveAdjustment('chromatic_aberration'),
+      },
+      {
+        id: 'flt_motion_blur',
+        title: 'Motion Blur (GPU Accelerated)',
+        category: 'Adjustments & Filters',
+        keywords: ['motion', 'blur', 'speed', 'gpu'],
+        action: () => setActiveAdjustment('motion_blur'),
+      },
+      {
+        id: 'flt_unsharp',
+        title: 'Unsharp Mask / Sharpen (GPU Accelerated)',
+        category: 'Adjustments & Filters',
+        keywords: ['unsharp', 'sharpen', 'crisp', 'gpu'],
+        action: () => setActiveAdjustment('unsharp_mask'),
+      },
+      {
+        id: 'flt_pixelate',
+        title: 'Pixelate / Mosaic (GPU Accelerated)',
+        category: 'Adjustments & Filters',
+        keywords: ['pixelate', 'mosaic', 'retro', 'gpu'],
+        action: () => setActiveAdjustment('pixelate'),
+      },
+      {
+        id: 'flt_rgb_offset',
+        title: 'RGB Offset Glitch (GPU Accelerated)',
+        category: 'Adjustments & Filters',
+        keywords: ['rgb', 'offset', 'glitch', 'gpu'],
+        action: () => setActiveAdjustment('glitch_rgb_offset'),
+      },
+      {
+        id: 'flt_gaussian',
+        title: 'Gaussian Blur',
+        category: 'Adjustments & Filters',
+        keywords: ['gaussian', 'blur', 'soft'],
+        action: () => setActiveAdjustment('gaussian_blur'),
+      },
+      {
+        id: 'flt_dither',
+        title: 'Dither Suite (4 Retro Engines)',
+        category: 'Adjustments & Filters',
+        keywords: ['dither', 'retro', 'bayer', 'atkinson'],
+        action: () => setActiveAdjustment('dither_suite'),
+      },
+      {
+        id: 'flt_liquify',
+        title: 'Liquify Studio',
+        category: 'Adjustments & Filters',
+        keywords: ['liquify', 'push', 'twirl', 'pinch'],
+        action: () => setActiveAdjustment('liquify'),
+      },
+      {
+        id: 'layer_new',
+        title: 'New Raster Layer',
+        category: 'Layers',
+        keywords: ['layer', 'new', 'add'],
+        action: () => handleAddLayer(),
+      },
+      {
+        id: 'layer_dup',
+        title: 'Duplicate Active Layer',
+        category: 'Layers',
+        keywords: ['duplicate', 'clone', 'copy', 'layer'],
+        shortcut: 'Ctrl+J',
+        action: () => activeLayerId && handleDuplicateLayer(activeLayerId),
+      },
+      {
+        id: 'layer_merge',
+        title: 'Merge Layer Down',
+        category: 'Layers',
+        keywords: ['merge', 'flatten', 'down', 'layer'],
+        shortcut: 'Ctrl+E',
+        action: () => activeLayerId && handleMergeDown(activeLayerId),
+      },
+      {
+        id: 'hist_undo',
+        title: 'Undo Last Action',
+        category: 'Canvas',
+        keywords: ['undo', 'back', 'history'],
+        shortcut: 'Ctrl+Z',
+        action: () => handleUndo(),
+      },
+      {
+        id: 'hist_redo',
+        title: 'Redo Action',
+        category: 'Canvas',
+        keywords: ['redo', 'forward', 'history'],
+        shortcut: 'Ctrl+Y',
+        action: () => handleRedo(),
+      },
+      {
+        id: 'canvas_zoom_reset',
+        title: 'Reset Canvas Zoom to 100%',
+        category: 'Canvas',
+        keywords: ['zoom', 'reset', 'fit', '100'],
+        action: () => setZoomScale(1),
+      },
+    ],
+    [layers, activeLayerId, workspaceMode]
+  );
+
   // All new Adjustment Layers initialized with rich sensible defaults
   const handleAddAdjustmentLayer = (type: AdjustmentLayerConfig['type']) => {
+    setIsActionsOpen(false);
+    setIsBrushLibraryOpen(false);
+    setIsColorStudioOpen(false);
+    setIsShapesOpen(false);
+    setIsLayersOpen(false);
     handlePushHistory();
     const newId = `adj_${Date.now()}`;
     const name = type.replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
     let initialSettings: Record<string, any> = { amount: 0, val2: 0, val3: 0 };
     switch (type) {
+      case 'relight':
+        initialSettings = {
+          ...createDefaultRelightSettings(),
+          layerId: newId,
+        };
+        break;
       case 'gradient_map':
         initialSettings = {
           stops: GRADIENT_MAP_PRESETS[0].stops,
@@ -3002,6 +3378,11 @@ export default function App() {
     setLayers(updated);
     setActiveLayerId(newId);
     setActiveMaskLayerId(null);
+    setDismissedAdjustmentBarLayerIds((prev) => {
+      const next = new Set(prev);
+      next.delete(newId);
+      return next;
+    });
     showToast(`Created non-destructive ${name} adjustment layer (Controls at bottom)`);
   };
 
@@ -3808,7 +4189,8 @@ export default function App() {
             onClearSelectLayerPixelsId={() => setSelectLayerPixelsId(null)}
             onDrawingStart={() => setIsBrushLibraryOpen(false)}
             onSelectionChange={setCurrentSelection}
-            onMaskSelection={() => handleAddLayerMask(activeLayerId)}
+            onMaskSelection={(customCanvas) => handleAddLayerMask(activeLayerId, customCanvas)}
+            isAdjustmentBarOpen={!dismissedAdjustmentBarLayerIds.has(activeLayerId)}
             clearSelectionSignal={clearSelectionSignal}
             hwAcceleration={hwAcceleration}
             uiScale={uiScale}
@@ -3985,6 +4367,9 @@ export default function App() {
               isColorStudioOpen={isColorStudioOpen}
               isZenMode={isZenMode}
               isShapesOpen={isShapesOpen}
+              workspaceMode={workspaceMode}
+              onSelectWorkspaceMode={handleSelectWorkspaceMode}
+              onOpenCommandPalette={() => setIsStudioCommandPaletteOpen(true)}
               uiScale={uiScale}
               deviceMode={effectiveDeviceMode}
               onUpdateTitle={(title) => {
@@ -4034,7 +4419,14 @@ export default function App() {
                 saveCurrentArtwork();
                 setInGallery(true);
               }}
-              onTriggerAdjustment={(adj) => setActiveAdjustment(adj)}
+              onTriggerAdjustment={(adj) => {
+                if (adj === 'relight') {
+                  setWorkspaceMode('relighting');
+                  handleAddAdjustmentLayer('relight' as any);
+                } else {
+                  setActiveAdjustment(adj);
+                }
+              }}
               onColorDropDragStart={(e) => {
                 e.dataTransfer.setData('text/plain', currentColor);
               }}
@@ -4412,52 +4804,59 @@ export default function App() {
               return null;
             }
             return (
-              <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40">
-                <AdjustmentControlBar
-                  layer={activeLayer}
-                  onUpdateSettings={(updatedSettings) => {
-                    setLayers((prev) =>
-                      prev.map((l) =>
-                        l.id === activeLayer.id
-                          ? {
-                              ...l,
-                              adjustmentConfig: {
-                                ...l.adjustmentConfig!,
-                                settings: updatedSettings,
-                              },
-                            }
-                          : l
-                      )
-                    );
-                  }}
-                  onRasterize={() => handleRasterizeLayer(activeLayer.id)}
-                  onReset={() => {
-                    handlePushHistory();
-                    setLayers((prev) =>
-                      prev.map((l) =>
-                        l.id === activeLayer.id
-                          ? {
-                              ...l,
-                              adjustmentConfig: {
-                                ...l.adjustmentConfig!,
-                                settings: { amount: 0, val2: 0, val3: 0 },
-                              },
-                            }
-                          : l
-                      )
-                    );
-                    showToast(`Reset settings for ${activeLayer.name}`);
-                  }}
-                  onClose={() => {
-                    setDismissedAdjustmentBarLayerIds((prev) => new Set(prev).add(activeLayer.id));
-                  }}
-                  onOpenGradientEditor={() => {
-                    if (activeLayer.adjustmentConfig?.type === 'gradient_map') {
-                      setIsEditingAdjLayerGradientMap(activeLayer.id);
-                    }
-                  }}
-                />
-              </div>
+              <AdjustmentControlBar
+                layer={activeLayer}
+                onUpdateSettings={(updatedSettings) => {
+                  setLayers((prev) =>
+                    prev.map((l) =>
+                      l.id === activeLayer.id
+                        ? {
+                            ...l,
+                            adjustmentConfig: {
+                              ...l.adjustmentConfig!,
+                              settings: updatedSettings,
+                            },
+                          }
+                        : l
+                    )
+                  );
+                }}
+                onRasterize={() => handleRasterizeLayer(activeLayer.id)}
+                onReset={() => {
+                  handlePushHistory();
+                  setLayers((prev) =>
+                    prev.map((l) =>
+                      l.id === activeLayer.id
+                        ? {
+                            ...l,
+                            adjustmentConfig: {
+                              ...l.adjustmentConfig!,
+                              settings: { amount: 0, val2: 0, val3: 0 },
+                            },
+                          }
+                        : l
+                    )
+                  );
+                  showToast(`Reset settings for ${activeLayer.name}`);
+                }}
+                onClose={() => {
+                  setDismissedAdjustmentBarLayerIds((prev) => new Set(prev).add(activeLayer.id));
+                  const curIdx = layers.findIndex((l) => l.id === activeLayer.id);
+                  const belowLayer = layers
+                    .slice(0, curIdx)
+                    .reverse()
+                    .find((l) => l.type !== 'adjustment' && l.type !== 'group' && !l.locked);
+                  if (belowLayer) {
+                    setActiveLayerId(belowLayer.id);
+                    showToast(`Controls closed. Active layer set to "${belowLayer.name}"`);
+                  }
+                }}
+                onOpenGradientEditor={() => {
+                  if (activeLayer.adjustmentConfig?.type === 'gradient_map') {
+                    setIsEditingAdjLayerGradientMap(activeLayer.id);
+                  }
+                }}
+              />
             );
           })()}
 
@@ -5145,65 +5544,50 @@ export default function App() {
             </div>
           )}
 
-          {/* Floating Tip Angle, Roundness & Pen Controls Widget */}
-          {!isZenMode && (activeTool === 'brush' || activeTool === 'smudge' || activeTool === 'eraser') && layers.find((l) => l.id === activeLayerId)?.type !== 'vector' && (
-            <div
-              className="fixed bottom-4 right-4 z-40 mayan-panel p-2.5 rounded-2xl border-2 border-[#b89058] shadow-2xl flex flex-col items-center gap-2 select-none backdrop-blur-md animate-in slide-in-from-bottom-2 duration-150"
-              onClick={(e) => e.stopPropagation()}
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between w-full px-1 gap-2">
-                <span className="text-[10px] font-mayan font-bold uppercase tracking-wider text-[#b89058]">
-                  Tip & Pen
-                </span>
-                <button
-                  onClick={() => setIsBrushStudioOpen(true)}
-                  className="text-[10px] font-semibold text-[#5fd3ad] hover:text-white flex items-center gap-1 cursor-pointer bg-white/5 hover:bg-white/10 px-1.5 py-0.5 rounded transition"
-                  title="Open Brush Studio"
-                >
-                  <Settings2 size={11} />
-                  Studio
-                </button>
-              </div>
-              <BrushTipGizmo
-                angle={
-                  activeBrush.shape?.rotation ??
-                  (activeBrush.shape as any)?.angle ??
-                  (activeBrush as any).angle ??
-                  0
-                }
-                roundness={
-                  activeBrush.shape?.roundness ??
-                  (activeBrush as any).roundness ??
-                  1
-                }
-                penTiltControl={Boolean((activeBrush.shape as any)?.penTiltControl)}
-                onChange={(ang, rnd, tiltCtrl) => {
-                  const updated: Brush = {
-                    ...activeBrush,
-                    shape: {
-                      ...(activeBrush.shape || {
-                        texture: activeBrush.texture || 'hard_round',
-                        scatter: 0,
-                        rotation: 0,
-                        followStroke: false,
-                        count: 1,
-                        countJitter: 0,
-                        roundness: 1,
-                      }),
-                      rotation: ang,
-                      roundness: rnd,
-                      ...({ angle: ang, penTiltControl: Boolean(tiltCtrl) } as any),
-                    },
-                  };
-                  setBrushes((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
-                  setActiveBrush(updated);
-                }}
-                size={94}
-                showNumericInputs={true}
-                showTiltButton={true}
-              />
-            </div>
+          {/* Draggable & Collapsible Pen & Tip Controls Widget */}
+          {!isZenMode &&
+            workspaceMode !== 'relighting' &&
+            (activeTool === 'brush' || activeTool === 'smudge' || activeTool === 'eraser') &&
+            layers.find((l) => l.id === activeLayerId)?.type !== 'vector' &&
+            layers.find((l) => l.id === activeLayerId)?.adjustmentConfig?.type !== 'relight' && (
+            <PenWidget
+              angle={
+                activeBrush.shape?.rotation ??
+                (activeBrush.shape as any)?.angle ??
+                (activeBrush as any).angle ??
+                0
+              }
+              roundness={
+                activeBrush.shape?.roundness ??
+                (activeBrush as any).roundness ??
+                1
+              }
+              penTiltControl={Boolean((activeBrush.shape as any)?.penTiltControl)}
+              onChange={(ang, rnd, tiltCtrl) => {
+                const updated: Brush = {
+                  ...activeBrush,
+                  shape: {
+                    ...(activeBrush.shape || {
+                      texture: activeBrush.texture || 'hard_round',
+                      scatter: 0,
+                      rotation: 0,
+                      followStroke: false,
+                      count: 1,
+                      countJitter: 0,
+                      roundness: 1,
+                    }),
+                    rotation: ang,
+                    roundness: rnd,
+                    ...({ angle: ang, penTiltControl: Boolean(tiltCtrl) } as any),
+                  },
+                };
+                setBrushes((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
+                setActiveBrush(updated);
+              }}
+              onOpenBrushStudio={() => setIsBrushStudioOpen(true)}
+              deviceMode={effectiveDeviceMode}
+              isZenMode={isZenMode}
+            />
           )}
 
           {/* Full-Screen Brush Studio Modal */}
@@ -5284,6 +5668,13 @@ export default function App() {
               onClose={() => setIsBrushStudioOpen(false)}
             />
           )}
+
+          {/* Universal Studio Command Palette (Ctrl+K / Cmd+K) */}
+          <CommandPaletteModal
+            isOpen={isStudioCommandPaletteOpen}
+            onClose={() => setIsStudioCommandPaletteOpen(false)}
+            commands={studioCommands}
+          />
 
           {/* Zen Mode Exit Button */}
           {isZenMode && (

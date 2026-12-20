@@ -15,12 +15,29 @@ import {
   DepthAnythingV3Options,
 } from './depthAnythingV3';
 
+export type RelightLightType = 'point' | 'directional' | 'spot' | 'rim';
+
+export type RelightEnvMapPreset =
+  | 'studio_softbox'
+  | 'golden_hour'
+  | 'cyberpunk_neon'
+  | 'obsidian_temple'
+  | 'overcast_day'
+  | 'none';
+
+export type RelightViewMode = 'lit' | 'unlit' | 'depth' | 'normals' | 'lighting_only' | 'shadows';
+
 export interface RelightLightSource {
   id: string;
   name: string;
+  type?: RelightLightType; // Defaults to 'point' (or 'rim' when z < 0)
   x: number; // Normalized 0.0 to 1.0 across canvas width
   y: number; // Normalized 0.0 to 1.0 across canvas height
   z: number; // Distance (-0.6 = behind/rim light, 0.05..1.0 = front Close/Far)
+  targetX?: number; // Spot light aim target X (0..1)
+  targetY?: number; // Spot light aim target Y (0..1)
+  coneAngle?: number; // Spot light cone angle in degrees (15..120)
+  coneSoftness?: number; // Spot light penumbra softness (0..1)
   color: string; // Hex color e.g. "#3b82f6"
   power: number; // Intensity 0.0 to 2.5
   radius: number; // Falloff radius normalized 0.05 to 1.5
@@ -37,8 +54,23 @@ export interface RelightSettings {
   autoPuff: number; // 0.0 to 1.0 (Automatic silhouette pillow inflation)
   ignoreInkLines: boolean; // Prevents black comic ink lines from becoming trenches
   respectSubjectAlpha: boolean; // Clips lighting to foreground subject
+  // PBR Material Response
+  roughness?: number; // 0.06 (mirror) to 1.0 (matte chalk)
+  metallic?: number; // 0.0 (dielectric) to 1.0 (conductor metal)
+  subsurface?: number; // 0.0 to 1.0 (skin/jade light wrap scattering)
+  aoStrength?: number; // 0.0 to 1.0 (Screen-space crevice occlusion)
+  rimBoost?: number; // 0.0 to 1.5 (Fresnel silhouette edge highlight)
+  // Ray-Marched Cast Shadows
+  shadowsEnabled?: boolean;
+  shadowStrength?: number; // 0.0 to 1.0
+  shadowSoftness?: number; // 0.0 to 1.0
+  shadowBias?: number; // 0.01 to 0.2
+  // Procedural Studio Environment Map (IBL)
+  envMapPreset?: RelightEnvMapPreset;
+  envIntensity?: number; // 0.0 to 1.5
+  envRotation?: number; // 0 to 360 degrees
   editSubMode: 'lighting' | 'depth_sculpt';
-  viewMode: 'lit' | 'unlit' | 'depth' | 'normals' | 'lighting_only';
+  viewMode: RelightViewMode;
   sculptTargetDepth: number; // 0.0 (Far) to 1.0 (Close)
   sculptSmoothMode: boolean; // True = Smooth/Blur existing depth
   sculptSoftness: number; // 0.0 (Hard edge) to 1.0 (Soft airbrush gradient)
@@ -52,12 +84,74 @@ export interface RelightSettings {
   depthMode?: 'v3_small_neural' | 'v3_safetensors' | 'v2_neural_fast' | 'v2_onnx_ai';
 }
 
+export interface RelightEnvPresetMeta {
+  id: RelightEnvMapPreset;
+  label: string;
+  description: string;
+  gradient: string;
+  shaderId: number;
+}
+
+export const RELIGHT_ENV_PRESETS: RelightEnvPresetMeta[] = [
+  {
+    id: 'studio_softbox',
+    label: 'Studio Softbox',
+    description: 'Crisp overhead softbox with neutral cool fill',
+    gradient: 'linear-gradient(135deg, #f8fafc 0%, #64748b 55%, #0f172a 100%)',
+    shaderId: 1,
+  },
+  {
+    id: 'golden_hour',
+    label: 'Golden Hour',
+    description: 'Warm amber sunset bounce & twilight zenith',
+    gradient: 'linear-gradient(135deg, #fbbf24 0%, #ea580c 48%, #312e81 100%)',
+    shaderId: 2,
+  },
+  {
+    id: 'cyberpunk_neon',
+    label: 'Neon Arcade',
+    description: 'Cyan & magenta split specular reflections',
+    gradient: 'linear-gradient(135deg, #06b6d4 0%, #7c3aed 50%, #ec4899 100%)',
+    shaderId: 3,
+  },
+  {
+    id: 'obsidian_temple',
+    label: 'Obsidian Temple',
+    description: 'Mayan jade glow with carved gold torch bounce',
+    gradient: 'linear-gradient(135deg, #5fd3ad 0%, #b89058 52%, #0c1210 100%)',
+    shaderId: 4,
+  },
+  {
+    id: 'overcast_day',
+    label: 'Overcast Sky',
+    description: 'Even diffused daylight dome for soft clay shading',
+    gradient: 'linear-gradient(135deg, #e2e8f0 0%, #94a3b8 55%, #475569 100%)',
+    shaderId: 5,
+  },
+  {
+    id: 'none',
+    label: 'Dark Stage',
+    description: 'No environment reflection (direct lights only)',
+    gradient: 'linear-gradient(135deg, #1f2937 0%, #090d0c 100%)',
+    shaderId: 0,
+  },
+];
+
 export interface RelightPreset {
   id: string;
   name: string;
   ambientColor: string;
   ambientPower: number;
   originalLighting: number;
+  roughness?: number;
+  metallic?: number;
+  subsurface?: number;
+  aoStrength?: number;
+  rimBoost?: number;
+  shadowsEnabled?: boolean;
+  shadowStrength?: number;
+  envMapPreset?: RelightEnvMapPreset;
+  envIntensity?: number;
   lights: Omit<RelightLightSource, 'id'>[];
 }
 
@@ -67,29 +161,40 @@ export const RELIGHT_STUDIO_PRESETS: RelightPreset[] = [
     name: 'Cyberpunk Dual',
     ambientColor: '#0f172a',
     ambientPower: 0.12,
-    originalLighting: 0.15,
+    originalLighting: 0.14,
+    roughness: 0.28,
+    metallic: 0.22,
+    subsurface: 0.12,
+    aoStrength: 0.42,
+    rimBoost: 0.55,
+    shadowsEnabled: true,
+    shadowStrength: 0.68,
+    envMapPreset: 'cyberpunk_neon',
+    envIntensity: 0.42,
     lights: [
       {
-        name: 'Light 1',
+        name: 'Cyan Key',
+        type: 'point',
         x: 0.22,
         y: 0.35,
-        z: 0.25,
+        z: 0.26,
         color: '#00f2fe',
         power: 1.45,
-        radius: 0.65,
-        diffusion: 0.45,
-        specular: 0.4,
+        radius: 0.68,
+        diffusion: 0.42,
+        specular: 0.55,
       },
       {
-        name: 'Light 2',
-        x: 0.78,
-        y: 0.42,
-        z: 0.22,
+        name: 'Magenta Rim',
+        type: 'rim',
+        x: 0.8,
+        y: 0.4,
+        z: -0.22,
         color: '#ff0844',
-        power: 1.5,
-        radius: 0.65,
+        power: 1.55,
+        radius: 0.72,
         diffusion: 0.45,
-        specular: 0.4,
+        specular: 0.5,
       },
     ],
   },
@@ -99,79 +204,115 @@ export const RELIGHT_STUDIO_PRESETS: RelightPreset[] = [
     ambientColor: '#090d16',
     ambientPower: 0.08,
     originalLighting: 0.1,
+    roughness: 0.32,
+    metallic: 0.18,
+    subsurface: 0.22,
+    aoStrength: 0.45,
+    rimBoost: 0.45,
+    shadowsEnabled: true,
+    shadowStrength: 0.72,
+    envMapPreset: 'studio_softbox',
+    envIntensity: 0.25,
     lights: [
       {
-        name: 'Light 1',
+        name: 'Plasma Orb',
+        type: 'point',
         x: 0.48,
         y: 0.48,
         z: 0.14,
         color: '#60a5fa',
         power: 1.75,
-        radius: 0.48,
+        radius: 0.52,
         diffusion: 0.35,
-        specular: 0.55,
+        specular: 0.65,
       },
       {
-        name: 'Light 2',
+        name: 'Amber Backlight',
+        type: 'rim',
         x: 0.75,
         y: 0.25,
-        z: -0.2,
+        z: -0.22,
         color: '#f59e0b',
-        power: 1.1,
-        radius: 0.6,
+        power: 1.2,
+        radius: 0.65,
         diffusion: 0.5,
-        specular: 0.3,
+        specular: 0.35,
       },
     ],
   },
   {
     id: 'golden_hour_rim',
-    name: 'Golden Rim',
+    name: 'Golden Sun & Rim',
     ambientColor: '#2e1a12',
-    ambientPower: 0.2,
-    originalLighting: 0.25,
+    ambientPower: 0.18,
+    originalLighting: 0.22,
+    roughness: 0.42,
+    metallic: 0.06,
+    subsurface: 0.32,
+    aoStrength: 0.38,
+    rimBoost: 0.65,
+    shadowsEnabled: true,
+    shadowStrength: 0.65,
+    envMapPreset: 'golden_hour',
+    envIntensity: 0.48,
     lights: [
       {
-        name: 'Light 1',
-        x: 0.82,
-        y: 0.22,
-        z: -0.25,
+        name: 'Sunset Sun',
+        type: 'directional',
+        x: 0.85,
+        y: 0.2,
+        z: 0.32,
         color: '#fbbf24',
-        power: 1.8,
-        radius: 0.85,
-        diffusion: 0.6,
+        power: 1.55,
+        radius: 0.95,
+        diffusion: 0.52,
         specular: 0.5,
       },
       {
-        name: 'Light 2',
-        x: 0.25,
-        y: 0.6,
-        z: 0.35,
+        name: 'Sky Fill',
+        type: 'point',
+        x: 0.22,
+        y: 0.62,
+        z: 0.38,
         color: '#38bdf8',
-        power: 0.65,
-        radius: 0.7,
+        power: 0.7,
+        radius: 0.75,
         diffusion: 0.7,
-        specular: 0.15,
+        specular: 0.2,
       },
     ],
   },
   {
     id: 'dramatic_noir',
     name: 'Noir Spotlight',
-    ambientColor: '#000000',
-    ambientPower: 0.02,
-    originalLighting: 0.05,
+    ambientColor: '#020408',
+    ambientPower: 0.03,
+    originalLighting: 0.06,
+    roughness: 0.36,
+    metallic: 0.12,
+    subsurface: 0.06,
+    aoStrength: 0.55,
+    rimBoost: 0.3,
+    shadowsEnabled: true,
+    shadowStrength: 0.85,
+    envMapPreset: 'none',
+    envIntensity: 0.08,
     lights: [
       {
-        name: 'Light 1',
-        x: 0.35,
-        y: 0.25,
-        z: 0.18,
+        name: 'Stage Spot',
+        type: 'spot',
+        x: 0.3,
+        y: 0.18,
+        z: 0.22,
+        targetX: 0.52,
+        targetY: 0.54,
+        coneAngle: 52,
+        coneSoftness: 0.42,
         color: '#f8fafc',
-        power: 1.6,
-        radius: 0.45,
-        diffusion: 0.2,
-        specular: 0.45,
+        power: 1.85,
+        radius: 0.82,
+        diffusion: 0.22,
+        specular: 0.55,
       },
     ],
   },
@@ -181,28 +322,39 @@ export const RELIGHT_STUDIO_PRESETS: RelightPreset[] = [
     ambientColor: '#071712',
     ambientPower: 0.12,
     originalLighting: 0.15,
+    roughness: 0.34,
+    metallic: 0.25,
+    subsurface: 0.28,
+    aoStrength: 0.44,
+    rimBoost: 0.5,
+    shadowsEnabled: true,
+    shadowStrength: 0.68,
+    envMapPreset: 'obsidian_temple',
+    envIntensity: 0.44,
     lights: [
       {
-        name: 'Light 1',
+        name: 'Jade Relic',
+        type: 'point',
         x: 0.3,
         y: 0.35,
         z: 0.22,
         color: '#5fd3ad',
         power: 1.5,
-        radius: 0.6,
+        radius: 0.65,
         diffusion: 0.4,
-        specular: 0.45,
+        specular: 0.55,
       },
       {
-        name: 'Light 2',
+        name: 'Gold Torch',
+        type: 'point',
         x: 0.72,
         y: 0.65,
         z: 0.28,
         color: '#e6c699',
-        power: 1.15,
-        radius: 0.65,
+        power: 1.2,
+        radius: 0.68,
         diffusion: 0.5,
-        specular: 0.3,
+        specular: 0.38,
       },
     ],
   },
@@ -212,28 +364,39 @@ export const RELIGHT_STUDIO_PRESETS: RelightPreset[] = [
     ambientColor: '#0c0a1d',
     ambientPower: 0.1,
     originalLighting: 0.12,
+    roughness: 0.48,
+    metallic: 0.05,
+    subsurface: 0.35,
+    aoStrength: 0.48,
+    rimBoost: 0.4,
+    shadowsEnabled: true,
+    shadowStrength: 0.72,
+    envMapPreset: 'golden_hour',
+    envIntensity: 0.22,
     lights: [
       {
-        name: 'Light 1',
+        name: 'Ember Up-Light',
+        type: 'point',
         x: 0.5,
         y: 0.82,
         z: 0.18,
         color: '#ff5722',
-        power: 1.7,
-        radius: 0.65,
+        power: 1.75,
+        radius: 0.68,
         diffusion: 0.45,
-        specular: 0.35,
+        specular: 0.38,
       },
       {
-        name: 'Light 2',
+        name: 'Moon Rim',
+        type: 'rim',
         x: 0.5,
-        y: 0.15,
-        z: 0.45,
-        color: '#3b82f6',
-        power: 0.45,
-        radius: 0.8,
-        diffusion: 0.75,
-        specular: 0.1,
+        y: 0.12,
+        z: -0.2,
+        color: '#60a5fa',
+        power: 0.95,
+        radius: 0.85,
+        diffusion: 0.65,
+        specular: 0.25,
       },
     ],
   },
@@ -241,14 +404,26 @@ export const RELIGHT_STUDIO_PRESETS: RelightPreset[] = [
 
 export function createDefaultRelightSettings(): RelightSettings {
   return {
-    ambientColor: '#ffffff',
-    ambientPower: 0.15,
-    originalLighting: 0.15,
-    surfaceRelief: 1.15,
+    ambientColor: '#1e293b',
+    ambientPower: 0.16,
+    originalLighting: 0.16,
+    surfaceRelief: 1.2,
     surfaceSmoothness: 3,
     autoPuff: 0.65,
     ignoreInkLines: true,
     respectSubjectAlpha: true,
+    roughness: 0.42,
+    metallic: 0.08,
+    subsurface: 0.16,
+    aoStrength: 0.38,
+    rimBoost: 0.38,
+    shadowsEnabled: true,
+    shadowStrength: 0.65,
+    shadowSoftness: 0.45,
+    shadowBias: 0.04,
+    envMapPreset: 'studio_softbox',
+    envIntensity: 0.34,
+    envRotation: 0,
     editSubMode: 'lighting',
     viewMode: 'lit',
     sculptTargetDepth: 0.85,
@@ -263,30 +438,95 @@ export function createDefaultRelightSettings(): RelightSettings {
     lights: [
       {
         id: 'light_1',
-        name: 'Light 1',
-        x: 0.45,
-        y: 0.42,
-        z: 0.2,
-        color: '#3b82f6',
-        power: 1.4,
-        radius: 0.55,
+        name: 'Key Light',
+        type: 'point',
+        x: 0.36,
+        y: 0.34,
+        z: 0.24,
+        targetX: 0.5,
+        targetY: 0.5,
+        coneAngle: 55,
+        coneSoftness: 0.4,
+        color: '#5fd3ad',
+        power: 1.45,
+        radius: 0.65,
         diffusion: 0.4,
-        specular: 0.35,
+        specular: 0.45,
       },
       {
         id: 'light_2',
-        name: 'Light 2',
-        x: 0.72,
-        y: 0.32,
-        z: 0.28,
+        name: 'Gold Rim',
+        type: 'rim',
+        x: 0.76,
+        y: 0.3,
+        z: -0.22,
+        targetX: 0.5,
+        targetY: 0.5,
+        coneAngle: 55,
+        coneSoftness: 0.4,
         color: '#f59e0b',
-        power: 1.1,
-        radius: 0.6,
+        power: 1.25,
+        radius: 0.68,
         diffusion: 0.45,
-        specular: 0.25,
+        specular: 0.35,
       },
     ],
   };
+}
+
+/**
+ * Normalizes legacy or partial RelightSettings into a complete, clamped PBR configuration.
+ * Pure & DOM-free so both the GPU renderer and unit tests use identical defaults.
+ */
+export function normalizeRelightSettings(raw?: Partial<RelightSettings> | Record<string, any>): RelightSettings {
+  const defaults = createDefaultRelightSettings();
+  const merged: RelightSettings = {
+    ...defaults,
+    ...(raw || {}),
+  };
+
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Number.isFinite(v) ? v : lo));
+
+  merged.roughness = clamp(merged.roughness ?? defaults.roughness!, 0.06, 1.0);
+  merged.metallic = clamp(merged.metallic ?? defaults.metallic!, 0.0, 1.0);
+  merged.subsurface = clamp(merged.subsurface ?? defaults.subsurface!, 0.0, 1.0);
+  merged.aoStrength = clamp(merged.aoStrength ?? defaults.aoStrength!, 0.0, 1.0);
+  merged.rimBoost = clamp(merged.rimBoost ?? defaults.rimBoost!, 0.0, 1.5);
+  merged.shadowsEnabled = merged.shadowsEnabled !== false;
+  merged.shadowStrength = clamp(merged.shadowStrength ?? defaults.shadowStrength!, 0.0, 1.0);
+  merged.shadowSoftness = clamp(merged.shadowSoftness ?? defaults.shadowSoftness!, 0.0, 1.0);
+  merged.shadowBias = clamp(merged.shadowBias ?? defaults.shadowBias!, 0.01, 0.2);
+  merged.envMapPreset = RELIGHT_ENV_PRESETS.some((p) => p.id === merged.envMapPreset)
+    ? merged.envMapPreset!
+    : defaults.envMapPreset!;
+  merged.envIntensity = clamp(merged.envIntensity ?? defaults.envIntensity!, 0.0, 1.5);
+  merged.envRotation = ((merged.envRotation ?? 0) % 360 + 360) % 360;
+
+  const rawLights = Array.isArray(merged.lights) && merged.lights.length > 0 ? merged.lights : defaults.lights;
+  merged.lights = rawLights.slice(0, 6).map((l, idx) => {
+    const inferredType: RelightLightType =
+      l.type === 'point' || l.type === 'directional' || l.type === 'spot' || l.type === 'rim'
+        ? l.type
+        : (l.z ?? 0.2) < 0
+        ? 'rim'
+        : 'point';
+    return {
+      ...l,
+      id: l.id || `light_${idx + 1}`,
+      name: l.name || `Light ${idx + 1}`,
+      type: inferredType,
+      targetX: clamp(l.targetX ?? 0.5, 0, 1),
+      targetY: clamp(l.targetY ?? 0.5, 0, 1),
+      coneAngle: clamp(l.coneAngle ?? 55, 15, 120),
+      coneSoftness: clamp(l.coneSoftness ?? 0.4, 0, 1),
+    };
+  });
+
+  if (!merged.lights.some((l) => l.id === merged.activeLightId)) {
+    merged.activeLightId = merged.lights[0]?.id || 'light_1';
+  }
+
+  return merged;
 }
 
 // ─── Persistent Depth Canvases, Undo/Redo Stacks, and Smart Render Cache ─────────
@@ -836,14 +1076,106 @@ const FRAGMENT_SHADER_SRC = `
   uniform float u_relief;
   uniform vec3 u_ambient;
   uniform float u_origMix;
-  uniform int u_viewNormals;
-  uniform int u_lightingOnly;
+  uniform int u_viewMode; // 0=lit, 1=normals, 2=lighting_only, 3=shadows
   uniform int u_respectAlpha;
   uniform int u_numLights;
 
-  uniform vec3 u_lightPos[5];
-  uniform vec3 u_lightColor[5];
-  uniform vec3 u_lightParams[5]; // x = radPx, y = wrap, z = spec
+  uniform vec4 u_pbrA;      // x=roughness, y=metallic, z=subsurface, w=aoStrength
+  uniform vec4 u_pbrB;      // x=rimBoost, y=shadowStrength, z=shadowSoftness, w=shadowBias
+  uniform vec4 u_envParams; // x=envPresetId, y=envIntensity, z=envRotRad, w=shadowsEnabled
+
+  uniform vec4 u_lightPos[6];    // xyz=posPx, w=typeId (0=point,1=dir,2=spot,3=rim)
+  uniform vec3 u_lightColor[6];
+  uniform vec4 u_lightParams[6]; // x=radPx, y=wrap, z=spec, w=coneCos
+  uniform vec4 u_lightSpot[6];   // xy=targetPx, z=coneSoftness, w=unused
+
+  const float PI = 3.14159265359;
+
+  vec3 sampleStudioEnv(vec3 dir, float presetId, float rotRad) {
+    if (presetId < 0.5) return vec3(0.0);
+    float c = cos(rotRad);
+    float s = sin(rotRad);
+    vec3 d = normalize(vec3(dir.x * c - dir.y * s, dir.x * s + dir.y * c, dir.z));
+    float up = clamp(-d.y * 0.5 + 0.5, 0.0, 1.0);
+    float side = clamp(d.x * 0.5 + 0.5, 0.0, 1.0);
+
+    // 1: Studio Softbox
+    if (presetId < 1.5) {
+      vec3 base = mix(vec3(0.07, 0.09, 0.12), vec3(0.75, 0.80, 0.88), pow(up, 1.35));
+      float boxKey = smoothstep(0.55, 0.92, dot(d, normalize(vec3(-0.35, -0.75, 0.55))));
+      float fillKey = smoothstep(0.4, 0.88, dot(d, normalize(vec3(0.75, 0.1, 0.65))));
+      return base + vec3(0.95, 0.98, 1.0) * boxKey * 0.85 + vec3(0.35, 0.52, 0.78) * fillKey * 0.35;
+    }
+    // 2: Golden Hour
+    if (presetId < 2.5) {
+      vec3 sky = mix(vec3(0.98, 0.45, 0.14), vec3(0.18, 0.22, 0.52), pow(up, 0.85));
+      float sun = smoothstep(0.62, 0.97, dot(d, normalize(vec3(0.68, -0.32, 0.66))));
+      return sky * 0.72 + vec3(1.0, 0.82, 0.42) * sun * 1.1;
+    }
+    // 3: Cyberpunk Neon
+    if (presetId < 3.5) {
+      vec3 split = mix(vec3(0.05, 0.85, 0.98), vec3(0.96, 0.14, 0.58), side);
+      vec3 dark = vec3(0.05, 0.04, 0.14);
+      return mix(dark, split, 0.38 + 0.62 * up);
+    }
+    // 4: Obsidian Temple (Mayan Jade & Carved Gold)
+    if (presetId < 4.5) {
+      vec3 jade = vec3(0.24, 0.78, 0.62);
+      vec3 gold = vec3(0.88, 0.68, 0.38);
+      vec3 obsidian = vec3(0.04, 0.06, 0.05);
+      return mix(obsidian, mix(jade, gold, side), 0.32 + 0.68 * up);
+    }
+    // 5: Overcast Day
+    return mix(vec3(0.28, 0.31, 0.36), vec3(0.84, 0.88, 0.93), up);
+  }
+
+  float computeSSAO(vec2 uv, float zC, vec2 texel) {
+    float occ = 0.0;
+    vec2 r1 = texel * 2.5;
+    vec2 r2 = texel * 6.0;
+    float d0 = texture2D(u_depthTex, clamp(uv + vec2(r1.x, 0.0), 0.0, 1.0)).r - zC;
+    float d1 = texture2D(u_depthTex, clamp(uv - vec2(r1.x, 0.0), 0.0, 1.0)).r - zC;
+    float d2 = texture2D(u_depthTex, clamp(uv + vec2(0.0, r1.y), 0.0, 1.0)).r - zC;
+    float d3 = texture2D(u_depthTex, clamp(uv - vec2(0.0, r1.y), 0.0, 1.0)).r - zC;
+    float d4 = texture2D(u_depthTex, clamp(uv + vec2(r2.x, r2.y), 0.0, 1.0)).r - zC;
+    float d5 = texture2D(u_depthTex, clamp(uv + vec2(-r2.x, r2.y), 0.0, 1.0)).r - zC;
+    float d6 = texture2D(u_depthTex, clamp(uv + vec2(r2.x, -r2.y), 0.0, 1.0)).r - zC;
+    float d7 = texture2D(u_depthTex, clamp(uv + vec2(-r2.x, -r2.y), 0.0, 1.0)).r - zC;
+
+    occ += smoothstep(0.012, 0.14, d0) * (1.0 - smoothstep(0.28, 0.65, d0));
+    occ += smoothstep(0.012, 0.14, d1) * (1.0 - smoothstep(0.28, 0.65, d1));
+    occ += smoothstep(0.012, 0.14, d2) * (1.0 - smoothstep(0.28, 0.65, d2));
+    occ += smoothstep(0.012, 0.14, d3) * (1.0 - smoothstep(0.28, 0.65, d3));
+    occ += smoothstep(0.018, 0.2, d4) * (1.0 - smoothstep(0.35, 0.75, d4)) * 0.75;
+    occ += smoothstep(0.018, 0.2, d5) * (1.0 - smoothstep(0.35, 0.75, d5)) * 0.75;
+    occ += smoothstep(0.018, 0.2, d6) * (1.0 - smoothstep(0.35, 0.75, d6)) * 0.75;
+    occ += smoothstep(0.018, 0.2, d7) * (1.0 - smoothstep(0.35, 0.75, d7)) * 0.75;
+
+    return clamp(1.0 - (occ / 7.0) * u_pbrA.w * 2.1, 0.18, 1.0);
+  }
+
+  float traceHeightShadow(vec2 startUv, float startZ, vec2 dirUv, float targetZ, float bias, float softness) {
+    float maxLen = min(0.26, length(dirUv));
+    if (maxLen < 0.004) return 1.0;
+    vec2 stepVec = normalize(dirUv) * (maxLen / 12.0);
+    float zSlope = clamp((targetZ - startZ), 0.02, 1.6);
+    float shadowVis = 1.0;
+    float softK = mix(18.0, 4.5, softness);
+
+    for (int s = 1; s <= 12; s++) {
+      float t = float(s) / 12.0;
+      vec2 pUv = startUv + stepVec * float(s);
+      if (pUv.x < 0.0 || pUv.x > 1.0 || pUv.y < 0.0 || pUv.y > 1.0) break;
+      float rayZ = startZ + zSlope * t * 0.62;
+      float h = texture2D(u_depthTex, pUv).r;
+      float diff = h - (rayZ + bias);
+      if (diff > 0.0) {
+        float penumbra = clamp(1.0 - diff * softK / max(0.25, t + 0.15), 0.0, 1.0);
+        shadowVis = min(shadowVis, penumbra);
+      }
+    }
+    return shadowVis;
+  }
 
   void main() {
     vec4 src = texture2D(u_srcTex, v_uv);
@@ -852,87 +1184,184 @@ const FRAGMENT_SHADER_SRC = `
       return;
     }
 
-    vec2 texel = u_step / u_res;
+    vec2 texel = u_step / max(vec2(1.0), u_res);
     float zC = texture2D(u_depthTex, v_uv).r;
-    float zL = texture2D(u_depthTex, v_uv - vec2(texel.x, 0.0)).r;
-    float zR = texture2D(u_depthTex, v_uv + vec2(texel.x, 0.0)).r;
-    float zU = texture2D(u_depthTex, v_uv - vec2(0.0, texel.y)).r;
-    float zD = texture2D(u_depthTex, v_uv + vec2(0.0, texel.y)).r;
+    float zL = texture2D(u_depthTex, clamp(v_uv - vec2(texel.x, 0.0), 0.0, 1.0)).r;
+    float zR = texture2D(u_depthTex, clamp(v_uv + vec2(texel.x, 0.0), 0.0, 1.0)).r;
+    float zU = texture2D(u_depthTex, clamp(v_uv - vec2(0.0, texel.y), 0.0, 1.0)).r;
+    float zD = texture2D(u_depthTex, clamp(v_uv + vec2(0.0, texel.y), 0.0, 1.0)).r;
 
     vec3 N = normalize(vec3(-(zR - zL) * u_relief, -(zD - zU) * u_relief, 1.0));
 
-    if (u_viewNormals == 1) {
+    if (u_viewMode == 1) {
       gl_FragColor = vec4(N.x * 0.5 + 0.5, -N.y * 0.5 + 0.5, N.z, src.a);
       return;
     }
+
+    float roughness = clamp(u_pbrA.x, 0.06, 1.0);
+    float metallic = clamp(u_pbrA.y, 0.0, 1.0);
+    float sssAmount = clamp(u_pbrA.z, 0.0, 1.0);
+    float ao = computeSSAO(v_uv, zC, texel);
 
     float lum = dot(src.rgb, vec3(0.299, 0.587, 0.114));
     float delit = 1.0 / max(0.35, sqrt(max(0.001, lum)));
     float mixFactor = 1.0 - u_origMix + u_origMix * delit;
     vec3 albedo = min(vec3(1.15), src.rgb * mixFactor);
 
-    vec3 totalLight = u_ambient + src.rgb * u_origMix;
-    vec3 totalSpec = vec3(0.0);
+    vec3 V = vec3(0.0, 0.0, 1.0);
+    float NdotV = max(dot(N, V), 0.001);
+    vec3 F0 = mix(vec3(0.04), albedo, metallic);
+
+    // Environment Map IBL (Diffuse Irradiance + Specular Reflection)
+    vec3 envDiff = vec3(0.0);
+    vec3 envSpec = vec3(0.0);
+    if (u_envParams.x > 0.5 && u_envParams.y > 0.001) {
+      vec3 R = reflect(-V, N);
+      vec3 envIrr = sampleStudioEnv(N, u_envParams.x, u_envParams.z);
+      vec3 envRefl = mix(sampleStudioEnv(R, u_envParams.x, u_envParams.z), envIrr, roughness * roughness);
+      vec3 Fenv = F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - NdotV, 5.0);
+      envDiff = envIrr * (1.0 - metallic) * u_envParams.y * 0.65 * ao;
+      envSpec = envRefl * Fenv * u_envParams.y * (1.1 - roughness * 0.55) * ao;
+    }
+
+    vec3 totalDiffuse = (u_ambient * ao) + envDiff + src.rgb * u_origMix;
+    vec3 totalSpec = envSpec;
 
     float diag = length(u_res);
     vec2 fragPx = v_uv * u_res;
     float surfaceZ = (zC - 0.5) * diag * 0.22;
+    float a = roughness * roughness;
+    float a2 = max(0.0015, a * a);
+    float kG = ((roughness + 1.0) * (roughness + 1.0)) * 0.125;
 
-    for (int i = 0; i < 5; i++) {
+    float shadowMaskAcc = 0.0;
+    float shadowMaskWeight = 0.0;
+
+    for (int i = 0; i < 6; i++) {
       if (i >= u_numLights) break;
 
-      vec3 lPos = u_lightPos[i];
+      vec4 lPos = u_lightPos[i];
+      float lightType = lPos.w;
       vec3 lCol = u_lightColor[i];
       float radPx = u_lightParams[i].x;
       float wrap = u_lightParams[i].y;
       float specStrength = u_lightParams[i].z;
+      float coneCos = u_lightParams[i].w;
 
-      vec2 d2 = lPos.xy - fragPx;
-      float dist2D = length(d2);
-      if (dist2D > radPx * 1.35) continue;
+      vec3 L;
+      float atten = 1.0;
+      vec2 shadowDirUv = vec2(0.0);
+      float lightTargetZ = 1.0;
 
-      float dz = lPos.z - surfaceZ;
-      vec3 L = normalize(vec3(d2, dz));
-
-      float normDist = min(1.0, dist2D / max(1.0, radPx));
-      float atten = (1.0 - normDist) * (1.0 - normDist * 0.65);
-
-      float diffuse = 0.0;
-      if (lPos.z < 0.0) {
-        float edgeTilt = 1.0 - max(0.0, N.z);
-        float rimAlign = max(0.0, dot(N.xy, L.xy));
-        diffuse = min(1.0, (edgeTilt * 1.6 + rimAlign * 0.65) * (1.0 + wrap * 0.5));
+      if (lightType > 0.5 && lightType < 1.5) {
+        // Directional Sun Light
+        vec2 sunVec = lPos.xy - (u_res * 0.5);
+        float sunZ = max(diag * 0.18, abs(lPos.z));
+        L = normalize(vec3(sunVec, sunZ));
+        atten = 1.0;
+        shadowDirUv = normalize(sunVec + vec2(0.0001)) * 0.24;
+        lightTargetZ = clamp(0.65 + (lPos.z / max(1.0, diag * 0.35)), 0.35, 1.4);
       } else {
-        float nDotL = dot(N, L);
-        diffuse = max(0.0, (nDotL + wrap) / (1.0 + wrap));
+        // Point (0), Spot (2), or Rim (3)
+        vec2 d2 = lPos.xy - fragPx;
+        float dist2D = length(d2);
+        if (dist2D > radPx * 1.4) continue;
+
+        float dz = lPos.z - surfaceZ;
+        L = normalize(vec3(d2, dz));
+
+        float normDist = min(1.0, dist2D / max(1.0, radPx));
+        atten = (1.0 - normDist) * (1.0 - normDist * 0.62);
+
+        if (lightType > 1.5 && lightType < 2.5) {
+          // Spot Light Cone
+          vec2 spotDir = u_lightSpot[i].xy - lPos.xy;
+          float spotLen = length(spotDir);
+          if (spotLen > 2.0) {
+            vec2 aim = spotDir / spotLen;
+            vec2 toFrag = (fragPx - lPos.xy) / max(1.0, dist2D);
+            float align = dot(aim, toFrag);
+            float softSpan = max(0.04, u_lightSpot[i].z * 0.45);
+            float spotFactor = smoothstep(coneCos - softSpan, coneCos + softSpan * 0.25, align);
+            atten *= spotFactor;
+          }
+        }
+
+        shadowDirUv = (lPos.xy / max(vec2(1.0), u_res)) - v_uv;
+        lightTargetZ = clamp(0.55 + (lPos.z / max(1.0, diag * 0.35)), 0.2, 1.35);
       }
 
-      totalLight += lCol * (diffuse * atten);
+      if (atten <= 0.001) continue;
 
-      if (specStrength > 0.01 && diffuse > 0.0) {
-        vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
-        float nDotH = max(0.0, dot(N, H));
-        float s2 = nDotH * nDotH;
-        float s4 = s2 * s2;
-        float s16 = s4 * s4;
-        totalSpec += lCol * (s16 * specStrength * atten * 0.65);
+      // Cast Shadow Ray March (skip for Rim Backlight)
+      float shadowFactor = 1.0;
+      bool isRim = (lightType > 2.5) || (lPos.z < 0.0);
+      if (!isRim && u_envParams.w > 0.5 && u_pbrB.y > 0.01) {
+        float vis = traceHeightShadow(v_uv, zC, shadowDirUv, lightTargetZ, u_pbrB.w, u_pbrB.z);
+        shadowFactor = mix(1.0, vis, u_pbrB.y);
+        shadowMaskAcc += shadowFactor * atten;
+        shadowMaskWeight += atten;
+      }
+
+      if (isRim) {
+        float fresnelRim = pow(1.0 - NdotV, 2.2);
+        float edgeTilt = 1.0 - max(0.0, N.z);
+        float rimAlign = max(0.0, dot(N.xy, L.xy));
+        float rimEnergy = min(1.6, (edgeTilt * 1.45 + fresnelRim * 0.95 + rimAlign * 0.55) * (0.75 + u_pbrB.x * 0.75));
+        totalSpec += lCol * (rimEnergy * atten * (0.55 + specStrength * 0.45));
+        totalDiffuse += lCol * (rimEnergy * atten * 0.35 * (1.0 + wrap * 0.4));
+      } else {
+        float nDotL = dot(N, L);
+        float nDotLClamped = max(0.0, nDotL);
+        float wrappedDiff = max(0.0, (nDotL + wrap) / (1.0 + wrap));
+
+        // Subsurface scattering wrap around grazing terminator
+        float sssWrap = sssAmount * max(0.0, 1.0 - abs(nDotL)) * 0.48 * (1.0 - metallic);
+
+        // Cook-Torrance GGX Specular BRDF
+        vec3 H = normalize(L + V);
+        float NdotH = max(dot(N, H), 0.0);
+        float HdotV = max(dot(H, V), 0.0);
+
+        float denomD = (NdotH * NdotH * (a2 - 1.0) + 1.0);
+        float D = a2 / max(0.0005, PI * denomD * denomD);
+        float G = (NdotV / (NdotV * (1.0 - kG) + kG)) * (max(nDotLClamped, 0.001) / (max(nDotLClamped, 0.001) * (1.0 - kG) + kG));
+        vec3 F = F0 + (vec3(1.0) - F0) * pow(1.0 - HdotV, 5.0);
+
+        vec3 specBRDF = min(vec3(3.5), (D * G * F) / max(0.01, 4.0 * NdotV * max(nDotLClamped, 0.05)));
+        vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+
+        float fresnelSilhouette = pow(1.0 - NdotV, 3.0) * u_pbrB.x * 0.28 * wrappedDiff;
+
+        totalDiffuse += lCol * (kD * wrappedDiff * shadowFactor + vec3(sssWrap) * mix(vec3(1.0), vec3(1.0, 0.62, 0.45), 0.5)) * atten;
+        totalSpec += lCol * (specBRDF * nDotLClamped * (0.35 + specStrength * 1.15) + vec3(fresnelSilhouette)) * atten * shadowFactor;
       }
     }
 
-    if (u_lightingOnly == 1) {
-      vec3 finalRgb = clamp(totalLight + totalSpec, 0.0, 1.0);
-      gl_FragColor = vec4(finalRgb, src.a);
+    if (u_viewMode == 3) {
+      float combinedShadow = shadowMaskWeight > 0.001 ? (shadowMaskAcc / shadowMaskWeight) : 1.0;
+      float sVal = clamp(combinedShadow * ao, 0.0, 1.0);
+      gl_FragColor = vec4(vec3(sVal), src.a);
       return;
     }
 
-    vec3 finalRgb = clamp(albedo * totalLight + totalSpec, 0.0, 1.0);
-    gl_FragColor = vec4(finalRgb, src.a);
+    if (u_viewMode == 2) {
+      vec3 clay = totalDiffuse * 0.78 + totalSpec * 0.72;
+      vec3 mapped = clay / (vec3(1.0) + clay * 0.25);
+      gl_FragColor = vec4(clamp(mapped, 0.0, 1.0), src.a);
+      return;
+    }
+
+    vec3 hdr = albedo * totalDiffuse + totalSpec;
+    // Gentle Filmic highlight compression prevents clipped neon plateaus
+    vec3 finalRgb = hdr / (vec3(1.0) + max(vec3(0.0), hdr - vec3(0.85)) * 0.35);
+    gl_FragColor = vec4(clamp(finalRgb, 0.0, 1.0), src.a);
   }
 `;
 
 function getWebGLRelightContext(): WebGLRelightContext | null {
-  if (glRelightInitFailed) return null;
-  if (glRelightCtx) return glRelightCtx;
+  if (glRelightInitFailed || typeof document === 'undefined') return null;
+  if (glRelightCtx && !glRelightCtx.gl.isContextLost()) return glRelightCtx;
 
   try {
     const canvas = document.createElement('canvas');
@@ -977,7 +1406,6 @@ function getWebGLRelightContext(): WebGLRelightContext | null {
 
     gl.useProgram(program);
 
-    // Fullscreen quad buffer
     const quadBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
     gl.bufferData(
@@ -1011,13 +1439,20 @@ function getWebGLRelightContext(): WebGLRelightContext | null {
       'u_relief',
       'u_ambient',
       'u_origMix',
-      'u_viewNormals',
-      'u_lightingOnly',
+      'u_viewMode',
       'u_respectAlpha',
       'u_numLights',
+      'u_pbrA',
+      'u_pbrB',
+      'u_envParams',
     ];
-    for (let i = 0; i < 5; i++) {
-      uniformNames.push(`u_lightPos[${i}]`, `u_lightColor[${i}]`, `u_lightParams[${i}]`);
+    for (let i = 0; i < 6; i++) {
+      uniformNames.push(
+        `u_lightPos[${i}]`,
+        `u_lightColor[${i}]`,
+        `u_lightParams[${i}]`,
+        `u_lightSpot[${i}]`
+      );
     }
 
     const uniforms: Record<string, WebGLUniformLocation | null> = {};
@@ -1049,9 +1484,17 @@ let workSrcCanvas: HTMLCanvasElement | null = null;
 let workDepthCanvas: HTMLCanvasElement | null = null;
 let workOutCanvas: HTMLCanvasElement | null = null;
 
+function lightTypeToId(type?: RelightLightType, z?: number): number {
+  if (type === 'directional') return 1;
+  if (type === 'spot') return 2;
+  if (type === 'rim') return 3;
+  if ((z ?? 0.2) < 0) return 3;
+  return 0;
+}
+
 /**
- * WebGL2 GPU-Accelerated 2.5D Deferred Relighting Renderer
- * Renders 4K canvases on the GPU in <1ms with automatic smart caching.
+ * WebGL2 GPU-Accelerated 2.5D Deferred PBR Relighting Renderer
+ * Renders Cook-Torrance GGX PBR, Ray-Marched Cast Shadows, SSAO & Studio IBL in real-time.
  */
 export function renderRelightAdjustmentLayer(
   sourceCanvas: HTMLCanvasElement,
@@ -1062,14 +1505,9 @@ export function renderRelightAdjustmentLayer(
   const h = sourceCanvas.height;
   if (w === 0 || h === 0) return sourceCanvas;
 
-  const settings: RelightSettings = {
-    ...createDefaultRelightSettings(),
-    ...rawSettings,
-  };
-
+  const settings = normalizeRelightSettings(rawSettings);
   const depthCanvas = getOrCreateRelightDepthCanvas(layerId, w, h, sourceCanvas, settings);
 
-  // Instant zero-copy return when viewing unlit or raw Depth Map
   if (settings.viewMode === 'unlit') {
     return sourceCanvas;
   }
@@ -1091,6 +1529,18 @@ export function renderRelightAdjustmentLayer(
     sr: settings.surfaceRelief,
     ss: settings.surfaceSmoothness,
     ra: settings.respectSubjectAlpha,
+    rg: settings.roughness,
+    mt: settings.metallic,
+    sb: settings.subsurface,
+    ao: settings.aoStrength,
+    rb: settings.rimBoost,
+    se: settings.shadowsEnabled,
+    sh: settings.shadowStrength,
+    sf: settings.shadowSoftness,
+    bi: settings.shadowBias,
+    ep: settings.envMapPreset,
+    ei: settings.envIntensity,
+    er: settings.envRotation,
     lights: settings.lights,
   });
 
@@ -1099,12 +1549,10 @@ export function renderRelightAdjustmentLayer(
     return cached.canvas;
   }
 
-  // 1. Try Hardware WebGL2 / WebGL1 GPU Fragment Shader Path
   const glCtx = getWebGLRelightContext();
   if (glCtx && !glCtx.gl.isContextLost()) {
     const { gl, canvas: glCanvas, program, srcTex, depthTex, uniforms } = glCtx;
 
-    // During interactive drag on huge >2K canvases, use 0.75x internal viewport for 120Hz responsiveness
     const gpuScale = relightInteractiveFastMode && Math.max(w, h) > 1600 ? 0.75 : 1.0;
     const gw = Math.max(16, Math.round(w * gpuScale));
     const gh = Math.max(16, Math.round(h * gpuScale));
@@ -1117,13 +1565,11 @@ export function renderRelightAdjustmentLayer(
     gl.viewport(0, 0, gw, gh);
     gl.useProgram(program);
 
-    // Upload Source Canvas to Texture Unit 0
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, srcTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceCanvas);
     gl.uniform1i(uniforms['u_srcTex'], 0);
 
-    // Upload Depth Canvas to Texture Unit 1 (only re-upload if depth map or layer changed!)
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, depthTex);
     if (
@@ -1140,32 +1586,72 @@ export function renderRelightAdjustmentLayer(
     }
     gl.uniform1i(uniforms['u_depthTex'], 1);
 
-    const [ambR, ambG, ambB] = hexToRgbNormalized(settings.ambientColor || '#ffffff');
-    const ambPower = settings.ambientPower ?? 0.15;
+    const [ambR, ambG, ambB] = hexToRgbNormalized(settings.ambientColor || '#1e293b');
+    const ambPower = settings.ambientPower ?? 0.16;
     const diag = Math.hypot(gw, gh);
+    const viewModeId =
+      settings.viewMode === 'normals'
+        ? 1
+        : settings.viewMode === 'lighting_only'
+        ? 2
+        : settings.viewMode === 'shadows'
+        ? 3
+        : 0;
+    const envMeta = RELIGHT_ENV_PRESETS.find((e) => e.id === settings.envMapPreset) || RELIGHT_ENV_PRESETS[0];
 
     gl.uniform2f(uniforms['u_res'], gw, gh);
     gl.uniform1f(uniforms['u_step'], Math.max(1, (settings.surfaceSmoothness || 3) * gpuScale));
-    gl.uniform1f(uniforms['u_relief'], (settings.surfaceRelief ?? 1.15) * 4.5);
+    gl.uniform1f(uniforms['u_relief'], (settings.surfaceRelief ?? 1.2) * 4.5);
     gl.uniform3f(uniforms['u_ambient'], ambR * ambPower, ambG * ambPower, ambB * ambPower);
-    gl.uniform1f(uniforms['u_origMix'], settings.originalLighting ?? 0.15);
-    gl.uniform1i(uniforms['u_viewNormals'], settings.viewMode === 'normals' ? 1 : 0);
-    gl.uniform1i(uniforms['u_lightingOnly'], settings.viewMode === 'lighting_only' ? 1 : 0);
+    gl.uniform1f(uniforms['u_origMix'], settings.originalLighting ?? 0.16);
+    gl.uniform1i(uniforms['u_viewMode'], viewModeId);
     gl.uniform1i(uniforms['u_respectAlpha'], settings.respectSubjectAlpha !== false ? 1 : 0);
 
-    const lights = (settings.lights || []).slice(0, 5);
+    gl.uniform4f(
+      uniforms['u_pbrA'],
+      settings.roughness ?? 0.42,
+      settings.metallic ?? 0.08,
+      settings.subsurface ?? 0.16,
+      settings.aoStrength ?? 0.38
+    );
+    gl.uniform4f(
+      uniforms['u_pbrB'],
+      settings.rimBoost ?? 0.38,
+      settings.shadowStrength ?? 0.65,
+      settings.shadowSoftness ?? 0.45,
+      settings.shadowBias ?? 0.04
+    );
+    gl.uniform4f(
+      uniforms['u_envParams'],
+      envMeta.shaderId,
+      settings.envIntensity ?? 0.34,
+      ((settings.envRotation ?? 0) * Math.PI) / 180,
+      settings.shadowsEnabled !== false ? 1.0 : 0.0
+    );
+
+    const lights = (settings.lights || []).slice(0, 6);
     gl.uniform1i(uniforms['u_numLights'], lights.length);
 
     for (let i = 0; i < lights.length; i++) {
       const l = lights[i];
       const [lr, lg, lb] = hexToRgbNormalized(l.color);
-      gl.uniform3f(uniforms[`u_lightPos[${i}]`], l.x * gw, l.y * gh, l.z * diag * 0.35);
+      const tId = lightTypeToId(l.type, l.z);
+      const coneRad = (((l.coneAngle ?? 55) * 0.5) * Math.PI) / 180;
+      gl.uniform4f(uniforms[`u_lightPos[${i}]`], l.x * gw, l.y * gh, l.z * diag * 0.35, tId);
       gl.uniform3f(uniforms[`u_lightColor[${i}]`], lr * l.power, lg * l.power, lb * l.power);
-      gl.uniform3f(
+      gl.uniform4f(
         uniforms[`u_lightParams[${i}]`],
-        Math.max(12, l.radius * diag * 0.65),
+        Math.max(12, l.radius * diag * 0.68),
         Math.max(0, Math.min(1, l.diffusion ?? 0.4)),
-        l.specular ?? 0.3
+        l.specular ?? 0.35,
+        Math.cos(coneRad)
+      );
+      gl.uniform4f(
+        uniforms[`u_lightSpot[${i}]`],
+        (l.targetX ?? 0.5) * gw,
+        (l.targetY ?? 0.5) * gh,
+        l.coneSoftness ?? 0.4,
+        0.0
       );
     }
 
@@ -1177,7 +1663,7 @@ export function renderRelightAdjustmentLayer(
       finalCanvas.width = w;
       finalCanvas.height = h;
     }
-    const fCtx = finalCanvas.getContext('2d')!;
+    const fCtx = finalCanvas.getContext('2d', { willReadFrequently: true })!;
     fCtx.clearRect(0, 0, w, h);
     fCtx.drawImage(glCanvas, 0, 0, w, h);
 
@@ -1367,7 +1853,13 @@ export function renderRelightAdjustmentLayer(
         }
       }
 
-      if (settings.viewMode === 'lighting_only') {
+      if (settings.viewMode === 'shadows') {
+        const shade = Math.min(255, Math.max(30, Math.round((totalLightR + totalLightG + totalLightB) * 0.33 * 255)));
+        dst[pIdx] = shade;
+        dst[pIdx + 1] = shade;
+        dst[pIdx + 2] = shade;
+        dst[pIdx + 3] = alpha;
+      } else if (settings.viewMode === 'lighting_only') {
         dst[pIdx] = Math.min(255, (totalLightR + totalSpecR) * 255);
         dst[pIdx + 1] = Math.min(255, (totalLightG + totalSpecG) * 255);
         dst[pIdx + 2] = Math.min(255, (totalLightB + totalSpecB) * 255);
@@ -1389,7 +1881,7 @@ export function renderRelightAdjustmentLayer(
     finalCanvas.width = w;
     finalCanvas.height = h;
   }
-  const fCtx = finalCanvas.getContext('2d')!;
+  const fCtx = finalCanvas.getContext('2d', { willReadFrequently: true })!;
   fCtx.save();
   fCtx.clearRect(0, 0, w, h);
   fCtx.imageSmoothingEnabled = true;

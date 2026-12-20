@@ -126,7 +126,7 @@ interface CanvasWorkspaceProps {
   onChangeTool?: (tool: ToolType) => void;
   onColorSampled: (hex: string) => void;
   onUpdateLayers: (layers: Layer[]) => void;
-  onPushHistory: () => void;
+  onPushHistory: (deltaLayerId?: string, isMaskDelta?: boolean) => void;
   onRecordStroke: (stroke: CanvasStrokeRecord) => void;
   onCloseAdjustment: () => void;
   onPasteImageFile: (file: File) => void;
@@ -159,7 +159,8 @@ interface CanvasWorkspaceProps {
   initialTransformMode?: TransformMode | null;
   onClearInitialTransformMode?: () => void;
   onSelectionChange?: (selection: { isActive: boolean; maskCanvas: HTMLCanvasElement | null }) => void;
-  onMaskSelection?: () => void;
+  onMaskSelection?: (customMaskCanvas?: HTMLCanvasElement) => void;
+  isAdjustmentBarOpen?: boolean;
   clearSelectionSignal?: number;
   hwAcceleration?: boolean;
   uiScale?: number;
@@ -299,6 +300,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   vectorLayerConfig,
   onSelectionChange,
   onMaskSelection,
+  isAdjustmentBarOpen = true,
   clearSelectionSignal,
   hwAcceleration = true,
   uiScale = 1,
@@ -329,9 +331,20 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
   // Relight Studio On-Canvas Light Drag & Depth Sculpting State
   const draggingRelightLightIdRef = useRef<string | null>(null);
+  const draggingRelightTargetIdRef = useRef<string | null>(null);
   const isSculptingRelightDepthRef = useRef<boolean>(false);
   const lastDepthSculptPosRef = useRef<{ x: number; y: number } | null>(null);
   const lastRelightRegenSignalRef = useRef<number>(0);
+
+  // Slab Layer Cache for 60fps active-stroke compositing (Below Slab + Live Layer + Above Slab)
+  const belowSlabCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const aboveSlabCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const slabCacheMetaRef = useRef<{
+    valid: boolean;
+    activeLayerId: string;
+    hasAboveSlab: boolean;
+    activeIdx: number;
+  }>({ valid: false, activeLayerId: '', hasAboveSlab: false, activeIdx: -1 });
 
   // Drawing state
   const isDrawingRef = useRef(false);
@@ -934,6 +947,75 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     const ctx = compCanvas.getContext('2d');
     if (!ctx) return;
 
+    // Fast-Path 60fps Slab Composite during active single-layer brush strokes
+    const slabMeta = slabCacheMetaRef.current;
+    if (
+      isDrawingRef.current &&
+      slabMeta.valid &&
+      slabMeta.activeLayerId === activeLayerId &&
+      belowSlabCanvasRef.current &&
+      !isPageAssistActive &&
+      !isAnimationAssistActive &&
+      !transformState.isActive
+    ) {
+      const liveLayer = layers[slabMeta.activeIdx];
+      if (liveLayer && liveLayer.id === activeLayerId && liveLayer.visible && liveLayer.type !== 'adjustment') {
+        ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+        ctx.drawImage(belowSlabCanvasRef.current, 0, 0);
+
+        const legacyGroup = groups.find((g) => g.id === liveLayer.groupId);
+        const groupAlpha = legacyGroup?.opacity ?? 1;
+        const hasEffects = liveLayer.effects && hasActiveEffects(liveLayer.effects);
+        const hasMask = liveLayer.mask && liveLayer.mask.visible;
+
+        ctx.save();
+        ctx.globalAlpha = liveLayer.opacity * groupAlpha;
+        ctx.globalCompositeOperation = getCanvasCompositeOperation(liveLayer.blendMode);
+        if (!hasEffects && !hasMask) {
+          ctx.drawImage(liveLayer.canvas, 0, 0);
+        } else {
+          const buf = getReusableLayerBuffer(canvasWidth, canvasHeight);
+          const bCtx = buf.getContext('2d')!;
+          bCtx.clearRect(0, 0, canvasWidth, canvasHeight);
+          const srcCanvas = hasEffects ? renderLayerEffectsToCanvas(liveLayer.canvas, liveLayer.effects!) : liveLayer.canvas;
+          bCtx.drawImage(srcCanvas, 0, 0);
+          if (hasMask && liveLayer.mask) {
+            applyProcessedMask(bCtx, liveLayer.mask, canvasWidth, canvasHeight);
+          }
+          ctx.drawImage(buf, 0, 0);
+        }
+        ctx.restore();
+
+        if (slabMeta.hasAboveSlab && aboveSlabCanvasRef.current) {
+          ctx.drawImage(aboveSlabCanvasRef.current, 0, 0);
+          return;
+        }
+        // If adjustment layers sit above the active layer, render just from activeIdx + 1 upwards
+        for (let ai = slabMeta.activeIdx + 1; ai < layers.length; ai++) {
+          const upper = layers[ai];
+          if (!upper.visible) continue;
+          if (upper.parentId && layers.some((l) => l.id === upper.parentId && l.type === 'group')) continue;
+          const uGroup = groups.find((g) => g.id === upper.groupId);
+          if (uGroup && uGroup.visible === false) continue;
+          const uAlpha = uGroup?.opacity ?? 1;
+          if (upper.type === 'adjustment' && upper.adjustmentConfig) {
+            const adjCanvas = renderFastAdjustmentLayer(compCanvas, upper.adjustmentConfig, upper.id);
+            ctx.save();
+            ctx.globalAlpha = upper.opacity * uAlpha;
+            ctx.drawImage(adjCanvas, 0, 0);
+            ctx.restore();
+          } else {
+            ctx.save();
+            ctx.globalAlpha = upper.opacity * uAlpha;
+            ctx.globalCompositeOperation = getCanvasCompositeOperation(upper.blendMode);
+            ctx.drawImage(upper.canvas, 0, 0);
+            ctx.restore();
+          }
+        }
+        return;
+      }
+    }
+
     ctx.clearRect(0, 0, canvasWidth, canvasHeight);
 
     // Draw background
@@ -1210,6 +1292,101 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       ctx.restore();
       i++;
     }
+
+    // Build Slab Caches on the first frame of an active stroke so subsequent pointermove dabs run at 60fps
+    if (
+      isDrawingRef.current &&
+      !slabCacheMetaRef.current.valid &&
+      !isPageAssistActive &&
+      !isAnimationAssistActive &&
+      !transformState.isActive
+    ) {
+      const aIdx = layers.findIndex((l) => l.id === activeLayerId);
+      const aLayer = aIdx >= 0 ? layers[aIdx] : null;
+      if (aLayer && aLayer.type !== 'adjustment' && aLayer.type !== 'group' && !aLayer.parentId) {
+        if (!belowSlabCanvasRef.current) belowSlabCanvasRef.current = document.createElement('canvas');
+        const bSlab = belowSlabCanvasRef.current;
+        if (bSlab.width !== canvasWidth || bSlab.height !== canvasHeight) {
+          bSlab.width = canvasWidth;
+          bSlab.height = canvasHeight;
+        }
+        const bCtx = bSlab.getContext('2d')!;
+        bCtx.clearRect(0, 0, canvasWidth, canvasHeight);
+        bCtx.fillStyle = backgroundColor;
+        bCtx.fillRect(0, 0, canvasWidth, canvasHeight);
+
+        for (let bi = 0; bi < aIdx; bi++) {
+          const bl = layers[bi];
+          if (!bl.visible) continue;
+          if (bl.parentId && layers.some((l) => l.id === bl.parentId && l.type === 'group')) continue;
+          const bGrp = groups.find((g) => g.id === bl.groupId);
+          if (bGrp && bGrp.visible === false) continue;
+          const bAlpha = bGrp?.opacity ?? 1;
+          if (bl.type === 'group') {
+            const gBuf = renderGroupBuffer(bl);
+            bCtx.save();
+            bCtx.globalAlpha = bl.opacity;
+            bCtx.globalCompositeOperation = getCanvasCompositeOperation(bl.blendMode);
+            bCtx.drawImage(gBuf, 0, 0);
+            bCtx.restore();
+          } else if (bl.type === 'adjustment' && bl.adjustmentConfig) {
+            const adjCanvas = renderFastAdjustmentLayer(bSlab, bl.adjustmentConfig, bl.id);
+            bCtx.save();
+            bCtx.globalAlpha = bl.opacity * bAlpha;
+            bCtx.drawImage(adjCanvas, 0, 0);
+            bCtx.restore();
+          } else {
+            bCtx.save();
+            bCtx.globalAlpha = bl.opacity * bAlpha;
+            bCtx.globalCompositeOperation = getCanvasCompositeOperation(bl.blendMode);
+            const buf =
+              (bl.effects && hasActiveEffects(bl.effects)) || (bl.mask && bl.mask.visible)
+                ? renderLayerBuffer(bl, true)
+                : bl.canvas;
+            bCtx.drawImage(buf, 0, 0);
+            bCtx.restore();
+          }
+        }
+
+        // Cache Above Slab only if all layers above activeLayer are non-adjustment & normal blend
+        const upperLayers = layers.slice(aIdx + 1).filter((u) => u.visible);
+        const canCacheAbove = upperLayers.every(
+          (u) => u.type !== 'adjustment' && u.blendMode === 'source-over' && !u.parentId
+        );
+        if (canCacheAbove) {
+          if (!aboveSlabCanvasRef.current) aboveSlabCanvasRef.current = document.createElement('canvas');
+          const aSlab = aboveSlabCanvasRef.current;
+          if (aSlab.width !== canvasWidth || aSlab.height !== canvasHeight) {
+            aSlab.width = canvasWidth;
+            aSlab.height = canvasHeight;
+          }
+          const aCtx = aSlab.getContext('2d')!;
+          aCtx.clearRect(0, 0, canvasWidth, canvasHeight);
+          for (const ul of upperLayers) {
+            const uGrp = groups.find((g) => g.id === ul.groupId);
+            if (uGrp && uGrp.visible === false) continue;
+            const uAlpha = uGrp?.opacity ?? 1;
+            aCtx.save();
+            aCtx.globalAlpha = ul.opacity * uAlpha;
+            const buf =
+              ul.type === 'group'
+                ? renderGroupBuffer(ul)
+                : (ul.effects && hasActiveEffects(ul.effects)) || (ul.mask && ul.mask.visible)
+                ? renderLayerBuffer(ul, true)
+                : ul.canvas;
+            aCtx.drawImage(buf, 0, 0);
+            aCtx.restore();
+          }
+        }
+
+        slabCacheMetaRef.current = {
+          valid: true,
+          activeLayerId,
+          hasAboveSlab: canCacheAbove,
+          activeIdx: aIdx,
+        };
+      }
+    }
   }, [
     layers,
     backgroundColor,
@@ -1237,6 +1414,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   }, [compositeLayers, hwAcceleration]);
 
   useEffect(() => {
+    slabCacheMetaRef.current.valid = false;
     compositeLayers();
   }, [compositeLayers]);
 
@@ -1737,9 +1915,12 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       return;
     }
 
-    onPushHistory();
+    const isMaskStroke = Boolean(activeMaskLayerId && activeMaskLayerId === activeLayer.id && activeLayer.mask);
+    const useDelta = activeLayer.type === 'raster' || isMaskStroke;
+    onPushHistory(useDelta ? activeLayer.id : undefined, isMaskStroke);
     onDrawingStart?.();
 
+    slabCacheMetaRef.current.valid = false;
     isDrawingRef.current = true;
     strokeMovedRef.current = false;
     stabilizerRef.current.reset(coords.x, coords.y);
@@ -1792,18 +1973,23 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
   // Pointer Move
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    // 0. 3D Relight On-Canvas Light Orb Dragging
-    if (draggingRelightLightIdRef.current) {
+    // 0. 3D Relight On-Canvas Light Orb & Spot Target Dragging
+    if (draggingRelightLightIdRef.current || draggingRelightTargetIdRef.current) {
       const coords = getCanvasCoords(e.clientX, e.clientY);
       const nx = Math.max(0, Math.min(1, coords.x / canvasWidth));
       const ny = Math.max(0, Math.min(1, coords.y / canvasHeight));
-      const targetLightId = draggingRelightLightIdRef.current;
+      const targetLightId = draggingRelightLightIdRef.current || draggingRelightTargetIdRef.current!;
+      const isAimTarget = Boolean(draggingRelightTargetIdRef.current);
 
       const updatedLayers = layers.map((l) => {
         if (l.id === activeLayerId && l.type === 'adjustment' && l.adjustmentConfig?.type === 'relight') {
           const curSettings = l.adjustmentConfig.settings || createDefaultRelightSettings();
           const nextLights = (curSettings.lights || []).map((lt: any) =>
-            lt.id === targetLightId ? { ...lt, x: nx, y: ny } : lt
+            lt.id === targetLightId
+              ? isAimTarget
+                ? { ...lt, targetX: nx, targetY: ny }
+                : { ...lt, x: nx, y: ny }
+              : lt
           );
           return {
             ...l,
@@ -2126,7 +2312,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     }
 
     const coords = getCanvasCoords(e.clientX, e.clientY);
-    setCursorPos({ x: coords.x, y: coords.y });
+    if (!isDrawingRef.current) {
+      setCursorPos({ x: coords.x, y: coords.y });
+    }
 
     if (isSamplingEyedropperRef.current) {
       sampleColorAt(coords.x, coords.y, false);
@@ -2499,8 +2687,12 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
   // Pointer Up
   const handlePointerUp = (e?: React.PointerEvent<HTMLDivElement>) => {
+    slabCacheMetaRef.current.valid = false;
     if (draggingRelightLightIdRef.current) {
       draggingRelightLightIdRef.current = null;
+    }
+    if (draggingRelightTargetIdRef.current) {
+      draggingRelightTargetIdRef.current = null;
     }
 
     if (isSculptingRelightDepthRef.current) {
@@ -2766,7 +2958,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     if (!activeLayer || !activeLayer.visible || activeLayer.locked) return;
 
     const coords = getCanvasCoords(e.clientX, e.clientY);
-    onPushHistory();
+    onPushHistory(activeLayer.type === 'raster' ? activeLayer.id : undefined, false);
 
     const activeSub =
       activeLayer.type === 'smart' && activeLayer.smartLayers
@@ -2806,7 +2998,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       return;
     }
 
-    onPushHistory();
+    onPushHistory(targetLayer.type === 'raster' ? targetLayer.id : undefined, false);
 
     const ctx = targetLayer.ctx;
     ctx.clearRect(0, 0, canvasWidth, canvasHeight);
@@ -3657,7 +3849,8 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         if (
           !activeLayer ||
           activeLayer.type !== 'adjustment' ||
-          activeLayer.adjustmentConfig?.type !== 'relight'
+          activeLayer.adjustmentConfig?.type !== 'relight' ||
+          !isAdjustmentBarOpen
         ) {
           return null;
         }
@@ -3670,60 +3863,148 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
         return (
           <div className="absolute inset-0 pointer-events-none z-30">
+            {/* Spot Light Aim Beams */}
+            <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
+              {lights.map((light) => {
+                if (light.type !== 'spot') return null;
+                const sx = pan.x + light.x * canvasWidth * zoom;
+                const sy = pan.y + light.y * canvasHeight * zoom;
+                const tx = pan.x + (light.targetX ?? 0.5) * canvasWidth * zoom;
+                const ty = pan.y + (light.targetY ?? 0.5) * canvasHeight * zoom;
+                return (
+                  <line
+                    key={`beam_${light.id}`}
+                    x1={sx}
+                    y1={sy}
+                    x2={tx}
+                    y2={ty}
+                    stroke={light.color}
+                    strokeWidth={cfg.activeLightId === light.id ? 2 : 1.25}
+                    strokeDasharray="6 4"
+                    strokeOpacity={0.85}
+                  />
+                );
+              })}
+            </svg>
+
             {lights.map((light, idx) => {
               const screenX = pan.x + light.x * canvasWidth * zoom;
               const screenY = pan.y + light.y * canvasHeight * zoom;
               const isSelected = cfg.activeLightId === light.id;
-              const scaleByDepth = Math.max(0.75, Math.min(1.4, 1 + light.z * 0.45));
+              const scaleByDepth = Math.max(0.78, Math.min(1.35, 1 + light.z * 0.4));
+              const typeBadge =
+                light.type === 'directional'
+                  ? 'SUN'
+                  : light.type === 'spot'
+                  ? 'SPT'
+                  : light.type === 'rim' || light.z < 0
+                  ? 'RIM'
+                  : 'PT';
+
+              const targetX = pan.x + (light.targetX ?? 0.5) * canvasWidth * zoom;
+              const targetY = pan.y + (light.targetY ?? 0.5) * canvasHeight * zoom;
 
               return (
-                <div
-                  key={light.id}
-                  style={{
-                    left: screenX,
-                    top: screenY,
-                    transform: `translate(-50%, -50%) scale(${scaleByDepth})`,
-                  }}
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    draggingRelightLightIdRef.current = light.id;
-                    const updatedLayers = layers.map((l) =>
-                      l.id === activeLayer.id
-                        ? {
-                            ...l,
-                            adjustmentConfig: {
-                              ...l.adjustmentConfig!,
-                              settings: {
-                                ...cfg,
-                                layerId: l.id,
-                                activeLightId: light.id,
-                              },
-                            },
-                          }
-                        : l
-                    );
-                    onUpdateLayers(updatedLayers);
-                  }}
-                  title={`${light.name || `Light ${idx + 1}`} — Drag to move light in real-time`}
-                  className={`ui-interactive absolute pointer-events-auto w-10 h-10 rounded-full flex items-center justify-center cursor-grab active:cursor-grabbing transition-shadow ${
-                    isSelected
-                      ? 'ring-4 ring-white shadow-[0_0_25px_rgba(255,255,255,0.9)] z-40'
-                      : 'ring-2 ring-white/70 opacity-85 hover:opacity-100 shadow-lg'
-                  }`}
-                >
-                  {/* Outer glowing halo */}
+                <React.Fragment key={light.id}>
                   <div
-                    className="w-8 h-8 rounded-full border-2 border-white/90 shadow-inner flex items-center justify-center"
                     style={{
-                      backgroundColor: light.color,
-                      boxShadow: `0 0 18px ${light.color}`,
+                      left: screenX,
+                      top: screenY,
+                      transform: `translate(-50%, -50%) scale(${scaleByDepth})`,
                     }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      draggingRelightLightIdRef.current = light.id;
+                      try {
+                        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                      } catch {}
+                      const updatedLayers = layers.map((l) =>
+                        l.id === activeLayer.id
+                          ? {
+                              ...l,
+                              adjustmentConfig: {
+                                ...l.adjustmentConfig!,
+                                settings: {
+                                  ...cfg,
+                                  layerId: l.id,
+                                  activeLightId: light.id,
+                                },
+                              },
+                            }
+                          : l
+                      );
+                      onUpdateLayers(updatedLayers);
+                    }}
+                    onPointerUp={(e) => {
+                      e.stopPropagation();
+                      draggingRelightLightIdRef.current = null;
+                      try {
+                        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+                      } catch {}
+                    }}
+                    onPointerCancel={(e) => {
+                      e.stopPropagation();
+                      draggingRelightLightIdRef.current = null;
+                    }}
+                    title={`${light.name || `Light ${idx + 1}`} (${typeBadge}) — Drag to position`}
+                    className={`ui-interactive absolute pointer-events-auto w-10 h-10 rounded-full flex items-center justify-center cursor-grab active:cursor-grabbing transition-shadow ${
+                      isSelected
+                        ? 'ring-4 ring-white shadow-[0_0_25px_rgba(255,255,255,0.9)] z-40'
+                        : 'ring-2 ring-white/70 opacity-85 hover:opacity-100 shadow-lg'
+                    }`}
                   >
-                    <span className="text-[9px] font-mono font-bold text-black/80 drop-shadow select-none">
-                      {idx + 1}
-                    </span>
+                    <div
+                      className="w-8 h-8 rounded-full border-2 border-white/90 shadow-inner flex flex-col items-center justify-center"
+                      style={{
+                        backgroundColor: light.color,
+                        boxShadow: `0 0 18px ${light.color}`,
+                      }}
+                    >
+                      <span className="text-[9px] font-mono font-bold text-black/90 leading-none select-none">
+                        {idx + 1}
+                      </span>
+                      <span className="text-[6px] font-mono font-black text-black/75 leading-none select-none">
+                        {typeBadge}
+                      </span>
+                    </div>
                   </div>
-                </div>
+
+                  {/* Draggable Spot Aim Target Handle */}
+                  {light.type === 'spot' && (
+                    <div
+                      style={{
+                        left: targetX,
+                        top: targetY,
+                        transform: 'translate(-50%, -50%)',
+                      }}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        draggingRelightTargetIdRef.current = light.id;
+                        try {
+                          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                        } catch {}
+                      }}
+                      onPointerUp={(e) => {
+                        e.stopPropagation();
+                        draggingRelightTargetIdRef.current = null;
+                        try {
+                          (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+                        } catch {}
+                      }}
+                      onPointerCancel={(e) => {
+                        e.stopPropagation();
+                        draggingRelightTargetIdRef.current = null;
+                      }}
+                      title={`${light.name} Aim Target — Drag to steer spotlight beam`}
+                      className="ui-interactive absolute pointer-events-auto w-6 h-6 rounded-full border-2 border-amber-300 bg-black/70 flex items-center justify-center cursor-crosshair shadow-lg z-40"
+                    >
+                      <div
+                        className="w-2 h-2 rounded-full"
+                        style={{ backgroundColor: light.color }}
+                      />
+                    </div>
+                  )}
+                </React.Fragment>
               );
             })}
           </div>
@@ -4447,7 +4728,11 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           onChangeFeather={handleChangeSelectionFeather}
           onFillSelection={handleFillSelection}
           onFillPattern={handleFillPattern}
-          onMaskSelection={onMaskSelection}
+          onMaskSelection={() => {
+            if (onMaskSelection) {
+              onMaskSelection(selectionState.maskCanvas || undefined);
+            }
+          }}
           onCopyPasteSelection={handleCopyPasteSelectedArea}
           onCopyPng={handleCopySelectedAreaPng}
           onClearSelection={handleClearSelectedArea}

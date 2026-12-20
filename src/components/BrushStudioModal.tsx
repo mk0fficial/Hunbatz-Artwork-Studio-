@@ -230,6 +230,7 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
   }));
   const [draft, setDraft] = useState<UniversalBrushPreset>({ ...initialPreset });
   const [activeNode, setActiveNode] = useState<KritaTreeNodeId>('brush_tip');
+  const [mobileStudioTab, setMobileStudioTab] = useState<'presets' | 'tree' | 'settings' | 'scratchpad'>('settings');
   const [activeSensor, setActiveSensor] = useState<string>('Pressure');
   const [engineFilter, setEngineFilter] = useState<string>('all');
   const [tipSubTab, setTipSubTab] = useState<'auto' | 'predefined'>(() =>
@@ -858,24 +859,24 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <div className="flex flex-col w-full max-w-[1320px] h-[90vh] mayan-panel border-2 border-[#b89058] rounded-2xl overflow-hidden shadow-[0_20px_70px_rgba(0,0,0,0.95)] text-[#e6c699]">
+      <div className="flex flex-col w-full max-w-[1320px] h-[92vh] sm:h-[90vh] mayan-panel border-2 border-[#b89058] rounded-2xl overflow-hidden shadow-[0_20px_70px_rgba(0,0,0,0.95)] text-[#e6c699]">
         {/* TOP KRITA EDITOR HEADER BAR */}
-        <div className="flex items-center justify-between px-4 py-2.5 bg-[#0c100f] border-b border-[#2c3532] gap-3 shrink-0 flex-wrap sm:flex-nowrap">
-          <div className="flex items-center gap-3 min-w-0 flex-wrap">
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#164435] border border-[#5fd3ad]/50 text-[#5fd3ad] text-xs font-mayan font-bold tracking-wider">
+        <div className="flex flex-wrap items-center justify-between px-3 sm:px-4 py-2 sm:py-2.5 bg-[#0c100f] border-b border-[#2c3532] gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0 flex-wrap flex-1">
+            <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-[#164435] border border-[#5fd3ad]/50 text-[#5fd3ad] text-[11px] sm:text-xs font-mayan font-bold tracking-wider shrink-0">
               <Sliders size={13} />
-              <span>Brush Editor</span>
+              <span className="hidden sm:inline">Brush Editor</span>
             </div>
 
             <input
               type="text"
               value={draft.name}
               onChange={(e) => updateField('name', e.target.value)}
-              className="px-2.5 py-1 bg-[#141a18] border border-[#2c3532] rounded text-xs sm:text-sm text-[#f2fbf7] font-semibold focus:outline-none focus:border-[#5fd3ad] w-44 sm:w-56 truncate"
+              className="px-2 py-1 bg-[#141a18] border border-[#2c3532] rounded text-xs sm:text-sm text-[#f2fbf7] font-semibold focus:outline-none focus:border-[#5fd3ad] min-w-[110px] flex-1 sm:flex-none sm:w-48 lg:w-56 truncate"
             />
 
-            <div className="flex items-center gap-1.5 text-xs">
-              <span className="text-[#9e9484]">Engine:</span>
+            <div className="hidden sm:flex items-center gap-1.5 text-xs shrink-0">
+              <span className="text-[#9e9484] hidden md:inline">Engine:</span>
               <select
                 value={draft.kritaEngine || 'pixel'}
                 onChange={(e) =>
@@ -891,10 +892,10 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <label className="flex items-center gap-1.5 px-2.5 py-1.5 mayan-btn-stone text-xs font-semibold rounded-lg cursor-pointer transition hover:border-[#5fd3ad]">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 flex-wrap">
+            <label className="flex items-center gap-1 px-2 py-1.5 mayan-btn-stone text-xs font-semibold rounded-lg cursor-pointer transition hover:border-[#5fd3ad]" title="Import Brush Preset">
               <Upload className="w-3.5 h-3.5 text-[#5fd3ad]" />
-              <span>Import</span>
+              <span className="hidden xl:inline">Import</span>
               <input
                 type="file"
                 multiple
@@ -906,10 +907,11 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
 
             <button
               onClick={handleExportCurrentPreset}
-              className="flex items-center gap-1 px-2.5 py-1.5 mayan-btn-stone rounded-lg text-xs cursor-pointer hover:text-white"
+              className="flex items-center gap-1 px-2 py-1.5 mayan-btn-stone rounded-lg text-xs cursor-pointer hover:text-white"
               title="Export Brush Preset (.json)"
             >
-              <Download className="w-3.5 h-3.5 text-[#5fd3ad]" /> Export
+              <Download className="w-3.5 h-3.5 text-[#5fd3ad]" />
+              <span className="hidden xl:inline">Export</span>
             </button>
 
             {onDuplicateBrush && (
@@ -922,19 +924,21 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                   });
                   onDuplicateBrush(cloned);
                 }}
-                className="flex items-center gap-1 px-2.5 py-1.5 mayan-btn-stone rounded-lg text-xs cursor-pointer hover:text-white"
+                className="flex items-center gap-1 px-2 py-1.5 mayan-btn-stone rounded-lg text-xs cursor-pointer hover:text-white"
                 title="Clone Brush Preset"
               >
-                <Copy className="w-3.5 h-3.5" /> Clone
+                <Copy className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">Clone</span>
               </button>
             )}
 
             <button
               onClick={() => setDraft({ ...resetSnapshot })}
-              className="flex items-center gap-1 px-2.5 py-1.5 mayan-btn-stone rounded-lg text-xs cursor-pointer hover:text-white"
+              className="flex items-center gap-1 px-2 py-1.5 mayan-btn-stone rounded-lg text-xs cursor-pointer hover:text-white"
               title="Reload Original Preset"
             >
-              <RotateCcw className="w-3.5 h-3.5 text-[#b89058]" /> Reset
+              <RotateCcw className="w-3.5 h-3.5 text-[#b89058]" />
+              <span className="hidden xl:inline">Reset</span>
             </button>
 
             {onDeleteBrush && (
@@ -943,36 +947,41 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                   onDeleteBrush(draft.id);
                   onClose();
                 }}
-                className="flex items-center gap-1 px-2.5 py-1.5 mayan-btn-terracotta rounded-lg text-xs cursor-pointer"
+                className="flex items-center gap-1 px-2 py-1.5 mayan-btn-terracotta rounded-lg text-xs cursor-pointer"
                 title="Delete Brush Preset"
               >
-                <Trash2 className="w-3.5 h-3.5" /> Delete
+                <Trash2 className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">Delete</span>
               </button>
             )}
 
             <button
               onClick={onClose}
               className="flex items-center gap-1 px-2.5 py-1.5 mayan-btn-stone rounded-lg text-xs cursor-pointer"
+              title="Close Brush Editor"
             >
-              <X className="w-3.5 h-3.5" /> Close
+              <X className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Close</span>
             </button>
 
             <button
               onClick={handleCommitSave}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 mayan-btn-cta font-bold rounded-lg text-xs shadow-md cursor-pointer"
+              className="flex items-center gap-1 px-3 py-1.5 mayan-btn-cta font-bold rounded-lg text-xs shadow-md cursor-pointer"
               title="Save & persist brush preset directly to Hunbatz local content"
             >
-              <Check className="w-4 h-4" /> Save to Local Content
+              <Check className="w-3.5 h-3.5" />
+              <span>Save</span>
+              <span className="hidden xl:inline">to Local Content</span>
             </button>
           </div>
         </div>
 
         {/* DEDICATED LIVE STROKE PREVIEW SUB-HEADER BANNER */}
-        <div className="flex items-center justify-between px-4 py-1.5 bg-[#080b0a] border-b border-[#2c3532] gap-3 shrink-0">
-          <div className="flex items-center gap-2 text-[11px] text-[#9e9484]">
+        <div className="flex items-center justify-between px-3 sm:px-4 py-1.5 bg-[#080b0a] border-b border-[#2c3532] gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 text-[11px] text-[#9e9484] shrink-0">
             <span className="w-2 h-2 rounded-full bg-[#5fd3ad]" />
-            <span className="font-mayan font-bold uppercase tracking-wider text-[#b89058]">Live Stroke Ribbon:</span>
-            <span className="text-[10px] hidden sm:inline text-zinc-400">Real-time pressure gradient & dab composite</span>
+            <span className="font-mayan font-bold uppercase tracking-wider text-[#b89058] hidden sm:inline">Live Stroke Ribbon:</span>
+            <span className="text-[10px] hidden lg:inline text-zinc-400">Real-time pressure gradient & dab composite</span>
           </div>
           <div className="flex-1 max-w-xl h-7 bg-[#050706] border border-[#2c3532] rounded-md px-2 py-0.5 overflow-hidden flex items-center justify-center">
             <canvas
@@ -987,10 +996,38 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
           </div>
         </div>
 
+        {/* RESPONSIVE PANE SWITCHER (Mobile & Portrait Tablet < xl) */}
+        <div className="flex xl:hidden items-center border-b border-[#2c3532] bg-[#0b0e0d] shrink-0">
+          {(
+            [
+              { id: 'presets', label: 'Presets' },
+              { id: 'tree', label: 'Parameters' },
+              { id: 'settings', label: 'Inspector' },
+              { id: 'scratchpad', label: 'Scratchpad' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setMobileStudioTab(tab.id)}
+              className={`flex-1 py-2.5 text-xs font-semibold transition cursor-pointer ${
+                mobileStudioTab === tab.id
+                  ? 'text-[#f2fbf7] bg-[#164435]/50 border-b-2 border-[#5fd3ad]'
+                  : 'text-[#9e9484] hover:text-[#e6c699]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
         {/* 4-PANE KRITA BRUSH EDITOR BODY */}
         <div className="flex flex-1 min-h-0 overflow-hidden">
           {/* PANE 1: LEFT KRITA PRESET CHOOSER */}
-          <div className="w-48 bg-[#0b0e0d] border-r border-[#2c3532] flex flex-col shrink-0">
+          <div
+            className={`${
+              mobileStudioTab === 'presets' ? 'flex w-full' : 'hidden'
+            } xl:flex xl:w-48 bg-[#0b0e0d] border-r border-[#2c3532] flex-col shrink-0`}
+          >
             <div className="p-2 border-b border-[#2c3532] space-y-1.5">
               <span className="text-[10px] font-mayan font-bold uppercase tracking-wider text-[#b89058]">
                 Presets ({allBrushes.length || 1})
@@ -1051,7 +1088,11 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
           </div>
 
           {/* PANE 2: KRITA PARAMETER TREE (Clickable Checkboxes!) */}
-          <div className="w-48 bg-[#0e1311] border-r border-[#2c3532] overflow-y-auto py-2 px-1.5 space-y-3 shrink-0 text-xs">
+          <div
+            className={`${
+              mobileStudioTab === 'tree' ? 'block w-full' : 'hidden'
+            } xl:block xl:w-48 bg-[#0e1311] border-r border-[#2c3532] overflow-y-auto py-2 px-1.5 space-y-3 shrink-0 text-xs`}
+          >
             <div>
               <div className="px-2 py-1 text-[10px] font-mayan font-bold uppercase tracking-wider text-[#b89058]">
                 ▾ General
@@ -1082,7 +1123,10 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
                 ).map((item) => (
                   <div
                     key={item.id}
-                    onClick={() => setActiveNode(item.id)}
+                    onClick={() => {
+                      setActiveNode(item.id);
+                      setMobileStudioTab('settings');
+                    }}
                     className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition cursor-pointer ${
                       activeNode === item.id
                         ? 'bg-[#164435] text-[#f2fbf7] font-semibold border-l-2 border-[#5fd3ad]'
@@ -1267,7 +1311,11 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
           </div>
 
           {/* PANE 3: CENTER KRITA INSPECTOR */}
-          <div className="flex-1 p-5 overflow-y-auto bg-[#111614] space-y-5">
+          <div
+            className={`${
+              mobileStudioTab === 'settings' ? 'block w-full' : 'hidden'
+            } xl:block xl:flex-1 p-3.5 sm:p-5 overflow-y-auto bg-[#111614] space-y-5`}
+          >
             {activeNode === 'brush_tip' && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between border-b border-[#2c3532] pb-2">
@@ -3601,7 +3649,11 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
           </div>
 
           {/* PANE 4: RIGHT KRITA SCRATCHPAD */}
-          <div className="w-80 sm:w-88 bg-[#0b0e0d] border-l border-[#2c3532] p-3.5 flex flex-col justify-between shrink-0">
+          <div
+            className={`${
+              mobileStudioTab === 'scratchpad' ? 'flex w-full' : 'hidden'
+            } xl:flex xl:w-88 bg-[#0b0e0d] border-l border-[#2c3532] p-3.5 flex-col justify-between shrink-0 overflow-y-auto`}
+          >
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-mayan font-bold uppercase tracking-wider text-[#b89058]">

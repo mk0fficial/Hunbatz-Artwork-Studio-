@@ -140,18 +140,18 @@ export const ActionsModal: React.FC<ActionsModalProps> = ({
 
   return (
     <div
-      className="absolute top-14 left-16 z-50 w-92 mayan-panel border-2 border-[#2c3532] shadow-[0_16px_50px_rgba(0,0,0,0.95)] text-[#e6c699] flex flex-col select-none animate-in fade-in zoom-in-95 duration-150 overflow-hidden"
+      className="fixed top-14 inset-x-2 sm:inset-x-auto sm:left-4 md:left-16 z-50 w-auto sm:w-92 max-h-[calc(100vh-4.5rem)] mayan-panel border-2 border-[#2c3532] shadow-[0_16px_50px_rgba(0,0,0,0.95)] text-[#e6c699] flex flex-col select-none animate-in fade-in zoom-in-95 duration-150 overflow-hidden"
       onClick={(e) => e.stopPropagation()}
     >
       <MayanCornerBrackets size={16} color="#b89058" />
 
       {/* Tab Buttons (Add, Canvas, Share, Video, Prefs, Help) */}
-      <div className="flex border-b border-[#2c3532] mayan-well text-xs font-medium">
+      <div className="flex border-b border-[#2c3532] mayan-well text-xs font-medium overflow-x-auto shrink-0">
         {(['add', 'canvas', 'share', 'video', 'prefs', 'help'] as ActionTab[]).map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
-            className={`flex-1 py-3 text-center capitalize transition-colors cursor-pointer ${
+            className={`flex-1 min-w-[54px] py-3 px-1.5 text-center capitalize transition-colors cursor-pointer shrink-0 ${
               activeTab === tab
                 ? 'text-[#f2fbf7] border-b-2 border-[#5fd3ad] font-bold bg-[#164435]/30 font-mayan'
                 : 'text-[#9e9484] hover:text-[#e6c699]'
@@ -163,7 +163,7 @@ export const ActionsModal: React.FC<ActionsModalProps> = ({
       </div>
 
       {/* Tab Content */}
-      <div className="p-3 flex flex-col gap-1.5 max-h-[460px] overflow-y-auto">
+      <div className="p-3 flex flex-col gap-1.5 flex-1 min-h-0 max-h-[calc(100vh-8rem)] overflow-y-auto">
         {/* ADD TAB (Insert Photo, Paste Object, Copy, Cut) */}
         {activeTab === 'add' && (
           <>

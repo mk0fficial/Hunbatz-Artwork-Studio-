@@ -15,8 +15,14 @@ import {
   RotateCcw,
   Shapes,
   LassoSelect,
+  ChevronDown,
+  Search,
+  Lightbulb,
+  Smartphone,
 } from 'lucide-react';
 import { ToolType, ActiveAdjustment } from '../types/canvas';
+
+export type WorkspaceMode = 'painting' | 'relighting' | 'mobile';
 
 interface HeaderBarProps {
   projectTitle: string;
@@ -31,6 +37,9 @@ interface HeaderBarProps {
   isZenMode: boolean;
   isShapesOpen?: boolean;
   isVectorLayer?: boolean;
+  workspaceMode?: WorkspaceMode;
+  onSelectWorkspaceMode?: (mode: WorkspaceMode) => void;
+  onOpenCommandPalette?: () => void;
   onUpdateTitle: (title: string) => void;
   onSelectTool: (tool: ToolType) => void;
   onToggleActions: () => void;
@@ -60,6 +69,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   isZenMode,
   isShapesOpen = false,
   isVectorLayer = false,
+  workspaceMode = 'painting',
+  onSelectWorkspaceMode,
+  onOpenCommandPalette,
   onUpdateTitle,
   onSelectTool,
   onToggleActions,
@@ -78,11 +90,11 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [tempTitle, setTempTitle] = useState(projectTitle);
   const [isAdjustmentsMenuOpen, setIsAdjustmentsMenuOpen] = useState(false);
+  const [isSecondaryToolsOpen, setIsSecondaryToolsOpen] = useState(false);
 
-  const isCompact = deviceMode === 'phone' || (uiScale !== undefined && uiScale <= 0.85);
-  const iconSize = isCompact ? 13 : uiScale <= 0.95 ? 14 : 16;
-  const btnPadding = isCompact ? 'p-1 sm:p-1.5' : 'p-2';
-  const headerHeight = isCompact ? 'h-10' : 'h-13';
+  const isCompact = deviceMode === 'phone' || (typeof window !== 'undefined' && window.innerWidth < 640) || (uiScale !== undefined && uiScale <= 0.85);
+  const iconSize = isCompact ? 14 : uiScale <= 0.95 ? 15 : 16;
+  const btnPadding = isCompact ? 'p-1.5' : 'p-1.5 lg:p-2';
 
   const handleFinishTitle = () => {
     setIsEditingTitle(false);
@@ -93,25 +105,56 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     }
   };
 
+  const adjustmentsRef = React.useRef<HTMLDivElement>(null);
+  const secondaryToolsRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    const handleOutsideClick = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        (isAdjustmentsMenuOpen && adjustmentsRef.current?.contains(target)) ||
+        (isSecondaryToolsOpen && secondaryToolsRef.current?.contains(target))
+      ) {
+        return;
+      }
+      setIsAdjustmentsMenuOpen(false);
+      setIsSecondaryToolsOpen(false);
+    };
+    if (isAdjustmentsMenuOpen || isSecondaryToolsOpen) {
+      window.addEventListener('pointerdown', handleOutsideClick);
+      return () => window.removeEventListener('pointerdown', handleOutsideClick);
+    }
+  }, [isAdjustmentsMenuOpen, isSecondaryToolsOpen]);
+
   return (
-    <header className={`fixed top-0 inset-x-0 ${headerHeight} bg-gradient-to-r from-[#121615] via-[#1a201e] to-[#121615] border-b-2 border-[#b89058]/60 shadow-[0_4px_24px_rgba(0,0,0,0.9)] z-40 px-2 sm:px-3 flex items-center justify-between select-none transition-all`}>
+    <header
+      className="fixed top-0 inset-x-0 min-h-[2.85rem] sm:min-h-[3.25rem] bg-gradient-to-r from-[#121615] via-[#1a201e] to-[#121615] border-b-2 border-[#b89058]/60 shadow-[0_4px_24px_rgba(0,0,0,0.9)] z-50 px-2 sm:px-3 flex items-center justify-between select-none transition-all"
+      style={{
+        paddingTop: 'env(safe-area-inset-top, 0px)',
+        height: `calc(${isCompact ? '2.85rem' : '3.25rem'} + env(safe-area-inset-top, 0px))`,
+      }}
+    >
       {/* Left Tools Cluster */}
-      <div className="flex items-center gap-1 sm:gap-1.5">
+      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
         {/* Gallery Button */}
         <button
           onClick={onNavigateGallery}
           title="Back to Gallery"
-          className="flex items-center gap-1 px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg mayan-btn-stone text-xs font-semibold text-[#e6c699] hover:text-[#fff6e5] transition-all cursor-pointer shadow-sm active:scale-95"
+          className="flex items-center gap-1 px-2 lg:px-3 py-1 sm:py-1.5 rounded-lg mayan-btn-stone text-xs font-semibold text-[#e6c699] hover:text-[#fff6e5] transition-all cursor-pointer shadow-sm active:scale-95 whitespace-nowrap shrink-0"
         >
           <ChevronLeft size={iconSize} className="text-[#b89058]" />
-          <span className="font-mayan tracking-wider hidden xs:inline sm:inline text-[11px] sm:text-xs">Gallery</span>
+          <span className="font-mayan tracking-wider hidden lg:inline text-xs">Gallery</span>
         </button>
 
-        <div className="h-4 sm:h-5 w-px bg-[#b89058]/30 mx-0.5 sm:mx-1" />
+        <div className="h-4 sm:h-5 w-px bg-[#b89058]/30 mx-0.5 shrink-0" />
 
         {/* Actions (Wrench) */}
         <button
-          onClick={onToggleActions}
+          onClick={() => {
+            onToggleActions();
+            setIsAdjustmentsMenuOpen(false);
+            setIsSecondaryToolsOpen(false);
+          }}
           title="Actions (Canvas, Share, Prefs)"
           className={`${btnPadding} rounded-lg transition-all cursor-pointer ${
             isActionsOpen
@@ -124,9 +167,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
         {/* Adjustments (Magic Wand - hidden on Vector Layers per Module 2) */}
         {!isVectorLayer && (
-          <div className="relative">
+          <div className="relative" ref={adjustmentsRef}>
             <button
-              onClick={() => setIsAdjustmentsMenuOpen(!isAdjustmentsMenuOpen)}
+              onClick={() => {
+                setIsAdjustmentsMenuOpen((prev) => !prev);
+                setIsSecondaryToolsOpen(false);
+              }}
               title="Adjustments (Filters & Color)"
               className={`${btnPadding} rounded-lg transition-all cursor-pointer ${
                 isAdjustmentsMenuOpen
@@ -143,8 +189,23 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 className="absolute left-0 top-11 z-50 w-64 max-h-[68vh] overflow-y-auto mayan-panel border-2 border-[#b89058]/60 rounded-xl shadow-2xl p-2 text-xs flex flex-col gap-0.5 animate-in fade-in duration-100 scrollbar-thin"
                 onClick={(e) => e.stopPropagation()}
               >
+              {/* 3D Relight Studio Featured Action */}
+              <button
+                onClick={() => {
+                  onTriggerAdjustment('relight');
+                  setIsAdjustmentsMenuOpen(false);
+                }}
+                className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-gradient-to-r from-[#164435] to-[#25322c] border border-[#5fd3ad]/60 text-left transition-colors cursor-pointer text-[#5fd3ad] font-bold hover:brightness-110 mb-1.5 shadow-md"
+              >
+                <Sparkles size={15} className="text-[#e6c699] shrink-0" />
+                <div className="flex flex-col min-w-0">
+                  <span className="font-mayan text-[11px] tracking-wide text-[#e6c699]">✨ 3D Relight Studio</span>
+                  <span className="text-[9px] text-[#5fd3ad] font-sans truncate">Neural depth sculpt & multi-light</span>
+                </div>
+              </button>
+
               {/* Color & Tonality */}
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#b89058] px-3 pt-1.5 pb-0.5 font-mayan">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#b89058] px-3 pt-1 pb-0.5 font-mayan">
                 Color & Tonality
               </span>
               <button
@@ -450,32 +511,121 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         )}
 
 
-        {/* Shapes Toggle (Vector & Comics) */}
-        <button
-          onClick={onToggleShapes}
-          title="Vector & Comic Shapes"
-          className={`${btnPadding} rounded-lg transition-all cursor-pointer ${
-            isShapesOpen
-              ? 'mayan-btn-jade'
-              : 'mayan-btn-stone hover:border-[#b89058]/50'
-          }`}
-        >
-          <Shapes size={iconSize} />
-        </button>
-
-        {/* Selection Ribbon Tool ('S' shape - hidden on Vector Layers per Module 2) */}
+        {/* Secondary Tools: Compact dropdown on phone, inline buttons on sm+ */}
         {!isVectorLayer ? (
-          <button
-            onClick={() => onSelectTool(activeTool === 'select' ? 'brush' : 'select')}
-            title="Selection Tool (Freehand, Rect, Ellipse)"
-            className={`${btnPadding} rounded-lg transition-all cursor-pointer ${
-              activeTool === 'select'
-                ? 'mayan-btn-jade'
-                : 'mayan-btn-stone hover:border-[#b89058]/50'
-            }`}
-          >
-            <LassoSelect size={iconSize} />
-          </button>
+          <div className="relative" ref={secondaryToolsRef}>
+            {/* Phone Compact Multi-Tool Flyout */}
+            <div className="flex sm:hidden items-center">
+              <button
+                onClick={() => {
+                  setIsSecondaryToolsOpen((prev) => !prev);
+                  setIsAdjustmentsMenuOpen(false);
+                }}
+                title="Shapes, Selection, and Transform Tools"
+                className={`${btnPadding} rounded-lg transition-all cursor-pointer flex items-center gap-0.5 ${
+                  activeTool === 'select' || activeTool === 'transform' || isShapesOpen
+                    ? 'mayan-btn-jade'
+                    : isSecondaryToolsOpen
+                    ? 'mayan-btn-jade'
+                    : 'mayan-btn-stone hover:border-[#b89058]/50'
+                }`}
+              >
+                {isShapesOpen ? (
+                  <Shapes size={iconSize} />
+                ) : activeTool === 'select' ? (
+                  <LassoSelect size={iconSize} />
+                ) : activeTool === 'transform' ? (
+                  <MousePointer2 size={iconSize} />
+                ) : (
+                  <Shapes size={iconSize} />
+                )}
+                <ChevronDown size={10} className="text-[#b89058]" />
+              </button>
+
+              {isSecondaryToolsOpen && (
+                <div
+                  className="absolute left-0 top-11 z-50 w-56 mayan-panel border-2 border-[#b89058]/60 rounded-xl shadow-2xl p-1.5 text-xs flex flex-col gap-1 animate-in fade-in duration-100"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    onClick={() => {
+                      onToggleShapes?.();
+                      setIsSecondaryToolsOpen(false);
+                    }}
+                    className={`flex items-center gap-2 px-3 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                      isShapesOpen ? 'mayan-btn-jade' : 'hover:bg-white/10 text-[#e6c699]'
+                    }`}
+                  >
+                    <Shapes size={14} />
+                    <span>Vector & Comic Shapes</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      onSelectTool(activeTool === 'select' ? 'brush' : 'select');
+                      setIsSecondaryToolsOpen(false);
+                    }}
+                    className={`flex items-center gap-2 px-3 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                      activeTool === 'select' ? 'mayan-btn-jade' : 'hover:bg-white/10 text-[#e6c699]'
+                    }`}
+                  >
+                    <LassoSelect size={14} />
+                    <span>Selection Tool (Lasso / Rect)</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      onSelectTool(activeTool === 'transform' ? 'brush' : 'transform');
+                      setIsSecondaryToolsOpen(false);
+                    }}
+                    className={`flex items-center gap-2 px-3 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                      activeTool === 'transform' ? 'mayan-btn-jade' : 'hover:bg-white/10 text-[#e6c699]'
+                    }`}
+                  >
+                    <MousePointer2 size={14} />
+                    <span>Transform Tool (V)</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Tablet & Desktop Inline Buttons */}
+            <div className="hidden sm:flex items-center gap-1 sm:gap-1.5">
+              <button
+                onClick={onToggleShapes}
+                title="Vector & Comic Shapes"
+                className={`${btnPadding} rounded-lg transition-all cursor-pointer ${
+                  isShapesOpen
+                    ? 'mayan-btn-jade'
+                    : 'mayan-btn-stone hover:border-[#b89058]/50'
+                }`}
+              >
+                <Shapes size={iconSize} />
+              </button>
+
+              <button
+                onClick={() => onSelectTool(activeTool === 'select' ? 'brush' : 'select')}
+                title="Selection Tool (Freehand, Rect, Ellipse)"
+                className={`${btnPadding} rounded-lg transition-all cursor-pointer ${
+                  activeTool === 'select'
+                    ? 'mayan-btn-jade'
+                    : 'mayan-btn-stone hover:border-[#b89058]/50'
+                }`}
+              >
+                <LassoSelect size={iconSize} />
+              </button>
+
+              <button
+                onClick={() => onSelectTool(activeTool === 'transform' ? 'brush' : 'transform')}
+                title="Transform Tool (V)"
+                className={`${btnPadding} rounded-lg transition-all cursor-pointer ${
+                  activeTool === 'transform'
+                    ? 'mayan-btn-jade'
+                    : 'mayan-btn-stone hover:border-[#b89058]/50'
+                }`}
+              >
+                <MousePointer2 size={iconSize} />
+              </button>
+            </div>
+          </div>
         ) : (
           <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg mayan-well border border-[#5fd3ad]/40 text-[9px] sm:text-[10px] font-mono font-semibold text-[#5fd3ad]">
             <span className="w-1.5 h-1.5 rounded-full bg-[#5fd3ad] animate-pulse" />
@@ -483,62 +633,104 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           </div>
         )}
 
-        {/* Transform Tool */}
-        <button
-          onClick={() => onSelectTool(activeTool === 'transform' ? 'brush' : 'transform')}
-          title="Transform Tool (V)"
-          className={`${btnPadding} rounded-lg transition-all cursor-pointer ${
-            activeTool === 'transform'
-              ? 'mayan-btn-jade'
-              : 'mayan-btn-stone hover:border-[#b89058]/50'
-          }`}
-        >
-          <MousePointer2 size={iconSize} />
-        </button>
-
       </div>
 
-      {/* Center Title & Canvas Zoom Info (Carved Cartouche Plaque) - Hidden on compact phones to maximize drawing controls */}
-      <div className={`hidden sm:flex items-center gap-1.5 sm:gap-2 text-xs ${isCompact ? 'max-w-[110px]' : ''}`}>
-        {isEditingTitle ? (
-          <input
-            type="text"
-            value={tempTitle}
-            onChange={(e) => setTempTitle(e.target.value)}
-            onBlur={handleFinishTitle}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') handleFinishTitle();
-              if (e.key === 'Escape') {
-                setTempTitle(projectTitle);
-                setIsEditingTitle(false);
-              }
-            }}
-            autoFocus
-            className="mayan-well border border-[#b89058] text-[#f2fbf7] font-mayan px-2 sm:px-3 py-0.5 sm:py-1 rounded-lg text-xs text-center font-bold focus:outline-none shadow-inner"
-          />
-        ) : (
-          <button
-            onClick={() => setIsEditingTitle(true)}
-            title="Click to rename artwork"
-            className="mayan-well border border-[#b89058]/60 hover:border-[#b89058] font-bold text-[#e6c699] hover:text-[#fff6e5] px-2 sm:px-3.5 py-0.5 sm:py-1 rounded-lg transition-all cursor-pointer font-mayan text-xs tracking-wider shadow-sm flex items-center gap-1 truncate"
-          >
-            <span className="text-[#b89058] text-[9px]">❖</span>
-            <span className="truncate">{projectTitle}</span>
-            <span className="text-[#b89058] text-[9px]">❖</span>
-          </button>
+      {/* Center Workspace Modes, Title Cartouche (xl+) & Zoom */}
+      <div className="flex items-center gap-1.5 xl:gap-2 text-xs min-w-0">
+        {/* Quick Workspace Mode Switcher (Painting / 3D Relight / Mobile) */}
+        {onSelectWorkspaceMode && (
+          <div className="hidden md:flex items-center gap-0.5 p-0.5 rounded-lg bg-[#0b0e0d] border border-[#2c3532] shrink-0">
+            <button
+              onClick={() => onSelectWorkspaceMode('painting')}
+              title="Painting Workspace"
+              className={`flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold transition whitespace-nowrap cursor-pointer ${
+                workspaceMode === 'painting'
+                  ? 'bg-[#164435] text-[#5fd3ad] border border-[#5fd3ad]/50'
+                  : 'text-[#e6c699]/70 hover:text-white'
+              }`}
+            >
+              <Paintbrush size={11} />
+              <span>Paint</span>
+            </button>
+            <button
+              onClick={() => onSelectWorkspaceMode('relighting')}
+              title="3D Relight PBR Studio Workspace"
+              className={`flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold transition whitespace-nowrap cursor-pointer ${
+                workspaceMode === 'relighting'
+                  ? 'bg-[#164435] text-[#5fd3ad] border border-[#5fd3ad]/50'
+                  : 'text-[#e6c699]/70 hover:text-white'
+              }`}
+            >
+              <Lightbulb size={11} />
+              <span>Relight</span>
+            </button>
+            <button
+              onClick={() => onSelectWorkspaceMode('mobile')}
+              title="Mobile Touch Ergonomic Mode"
+              className={`flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold transition whitespace-nowrap cursor-pointer ${
+                workspaceMode === 'mobile'
+                  ? 'bg-[#164435] text-[#5fd3ad] border border-[#5fd3ad]/50'
+                  : 'text-[#e6c699]/70 hover:text-white'
+              }`}
+            >
+              <Smartphone size={11} />
+              <span className="hidden lg:inline">Mobile</span>
+            </button>
+          </div>
         )}
+
+        {/* Carved Cartouche Title (Shown on xl+ desktop so tablet 820px never overflows) */}
+        <div className="hidden xl:flex items-center gap-1.5 max-w-[200px]">
+          {isEditingTitle ? (
+            <input
+              type="text"
+              value={tempTitle}
+              onChange={(e) => setTempTitle(e.target.value)}
+              onBlur={handleFinishTitle}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleFinishTitle();
+                if (e.key === 'Escape') {
+                  setTempTitle(projectTitle);
+                  setIsEditingTitle(false);
+                }
+              }}
+              autoFocus
+              className="mayan-well border border-[#b89058] text-[#f2fbf7] font-mayan px-2.5 py-0.5 rounded-lg text-xs text-center font-bold focus:outline-none shadow-inner w-36"
+            />
+          ) : (
+            <button
+              onClick={() => setIsEditingTitle(true)}
+              title="Click to rename artwork"
+              className="mayan-well border border-[#b89058]/60 hover:border-[#b89058] font-bold text-[#e6c699] hover:text-[#fff6e5] px-2.5 py-0.5 rounded-lg transition-all cursor-pointer font-mayan text-xs tracking-wider shadow-sm flex items-center gap-1 truncate"
+            >
+              <span className="text-[#b89058] text-[9px]">❖</span>
+              <span className="truncate">{projectTitle}</span>
+              <span className="text-[#b89058] text-[9px]">❖</span>
+            </button>
+          )}
+        </div>
 
         <button
           onClick={onResetZoom}
           title="Reset Zoom to 100%"
-          className="mayan-well border border-[#2c3532] hover:border-[#b89058]/50 font-mono text-[10px] sm:text-[11px] text-[#9e9484] hover:text-[#e6c699] px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-lg transition-colors cursor-pointer"
+          className="hidden lg:inline-flex mayan-well border border-[#2c3532] hover:border-[#b89058]/50 font-mono text-[10px] text-[#9e9484] hover:text-[#e6c699] px-2 py-1 rounded-lg transition-colors cursor-pointer shrink-0 whitespace-nowrap"
         >
           {Math.round(zoomScale * 100)}%
         </button>
       </div>
 
-      {/* Right Tools Cluster (Brush, Smudge, Eraser, Layers, Color Swatch) */}
-      <div className="flex items-center gap-1 sm:gap-1.5">
+      {/* Right Tools Cluster (Command Palette, Brush, Smudge, Eraser, Layers, Color Swatch, Zen) */}
+      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        {onOpenCommandPalette && (
+          <button
+            onClick={onOpenCommandPalette}
+            title="Open Command Palette (Ctrl+K / Cmd+K)"
+            className={`${btnPadding} rounded-lg mayan-btn-stone hover:border-[#5fd3ad]/70 text-[#5fd3ad] flex items-center gap-1 cursor-pointer shrink-0`}
+          >
+            <Search size={iconSize - 1} />
+            <span className="hidden xl:inline text-[10px] font-mono text-[#e6c699]/80">⌘K</span>
+          </button>
+        )}
         {/* Raster Brush, Smudge & Eraser Tools (Hidden in Vector Layer mode per Module 1) */}
         {!isVectorLayer && (
           <>
@@ -574,7 +766,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               className={`${btnPadding} rounded-lg transition-all cursor-pointer ${
                 activeTool === 'smudge'
                   ? 'mayan-btn-jade'
-                  : 'mayan-btn-stone hover:border-[#b89058]/50'
+                  : 'mayan-btn-stone hover:border-[#b89058]/50 hidden sm:block'
               }`}
             >
               <Hand size={iconSize} />

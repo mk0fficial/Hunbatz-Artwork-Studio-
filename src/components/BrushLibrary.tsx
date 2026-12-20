@@ -610,7 +610,7 @@ export const BrushLibrary: React.FC<BrushLibraryProps> = ({
   return (
     <>
       <div
-        className="absolute top-14 right-2 sm:right-28 z-50 w-[500px] max-w-[calc(100vw-1rem)] h-[640px] mayan-panel popover border-2 border-[#2c3532] shadow-[0_16px_50px_rgba(0,0,0,0.95)] text-[#e6c699] flex flex-col select-none animate-in fade-in zoom-in-95 duration-150 overflow-hidden"
+        className="fixed top-14 inset-x-2 sm:inset-x-auto sm:right-6 lg:right-28 z-50 w-auto sm:w-[500px] h-[calc(100vh-4.5rem)] max-h-[640px] mayan-panel popover border-2 border-[#2c3532] shadow-[0_16px_50px_rgba(0,0,0,0.95)] text-[#e6c699] flex flex-col select-none animate-in fade-in zoom-in-95 duration-150 overflow-hidden"
         data-floating-ui="true"
         onClick={(e) => {
           e.stopPropagation();
@@ -622,14 +622,14 @@ export const BrushLibrary: React.FC<BrushLibraryProps> = ({
         <MayanCornerBrackets size={16} color="#b89058" />
 
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-[#2c3532] shrink-0">
-          <div className="flex items-center gap-2">
-            <Paintbrush size={15} className="text-[#b89058]" />
-            <span className="text-xs font-mayan font-bold uppercase tracking-wider text-[#b89058]">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2.5 sm:py-3 border-b border-[#2c3532] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Paintbrush size={15} className="text-[#b89058] shrink-0" />
+            <span className="text-xs font-mayan font-bold uppercase tracking-wider text-[#b89058] truncate">
               {getToolTitle()}
             </span>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
             <input
               type="file"
               ref={fileInputRef}
@@ -645,7 +645,7 @@ export const BrushLibrary: React.FC<BrushLibraryProps> = ({
               title="Import Krita (.bundle, .kpp), GIMP (.gbr, .gih), MyPaint (.myb), Clip Studio (.sut), or .json"
             >
               <Upload size={11} />
-              <span>{isImporting ? 'Importing...' : 'Import'}</span>
+              <span className="hidden sm:inline">{isImporting ? 'Importing...' : 'Import'}</span>
             </button>
             <button
               onClick={() =>
@@ -658,7 +658,7 @@ export const BrushLibrary: React.FC<BrushLibraryProps> = ({
               title="Export all brushes in current folder"
             >
               <Download size={11} />
-              <span>Export</span>
+              <span className="hidden sm:inline">Export</span>
             </button>
             <button
               onClick={handleDropAllToLocalContent}
@@ -667,7 +667,7 @@ export const BrushLibrary: React.FC<BrushLibraryProps> = ({
               title="Drop & persist all active studio brushes directly to disk in './Hunbatz local content/brushes/'"
             >
               <HardDrive size={11} className={isSyncingAll ? 'animate-spin' : ''} />
-              <span>{isSyncingAll ? 'Saving...' : 'Drop Local'}</span>
+              <span className="hidden sm:inline">{isSyncingAll ? 'Saving...' : 'Drop Local'}</span>
             </button>
             <button
               onClick={handleCreateNewBrush}
@@ -675,7 +675,8 @@ export const BrushLibrary: React.FC<BrushLibraryProps> = ({
               title="Design new brush in this folder"
             >
               <Plus size={13} />
-              <span>New Brush</span>
+              <span>New</span>
+              <span className="hidden sm:inline">Brush</span>
             </button>
           </div>
         </div>
@@ -763,12 +764,35 @@ export const BrushLibrary: React.FC<BrushLibraryProps> = ({
           )}
         </div>
 
-        {/* Two-Pane Body: Folder Sidebar + Brush List */}
+        {/* Mobile Folder Switcher Strip (< sm) */}
+        <div className="flex sm:hidden items-center gap-1.5 px-3 py-1.5 border-y border-[#2c3532] bg-[#0d1110] overflow-x-auto shrink-0">
+          {folders.map((folder) => {
+            const count = activeValidBrushes.filter(
+              (b) => (b.category || folders[0] || 'Inking') === folder
+            ).length;
+            const isSelected = selectedCategory === folder;
+            return (
+              <button
+                key={folder}
+                onClick={() => setSelectedCategory(folder)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition ${
+                  isSelected
+                    ? 'bg-[#164435] text-[#5fd3ad] border border-[#5fd3ad]/60'
+                    : 'bg-[#151a18] text-[#9e9484] border border-[#2c3532]'
+                }`}
+              >
+                {folder} <span className="opacity-65 font-mono text-[10px]">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Two-Pane Body: Folder Sidebar (sm+) + Brush List */}
         <div className="flex flex-1 min-h-0">
           {/* Left Pane: Folders - Scrollable with bottom clearance for open menus */}
           <div
             ref={folderListRef}
-            className="w-52 mayan-well border-r border-[#2c3532] pt-2 flex flex-col gap-1 overflow-y-auto overflow-x-hidden shrink-0 touch-pan-y overscroll-contain scrollbar-thin [scrollbar-color:#398f73_#141817] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-[#141817] [&::-webkit-scrollbar-thumb]:bg-[#2c7a60] [&::-webkit-scrollbar-thumb]:rounded-full hover:[&::-webkit-scrollbar-thumb]:bg-[#5fd3ad]"
+            className="hidden sm:flex w-48 sm:w-52 mayan-well border-r border-[#2c3532] pt-2 flex-col gap-1 overflow-y-auto overflow-x-hidden shrink-0 touch-pan-y overscroll-contain scrollbar-thin [scrollbar-color:#398f73_#141817] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-[#141817] [&::-webkit-scrollbar-thumb]:bg-[#2c7a60] [&::-webkit-scrollbar-thumb]:rounded-full hover:[&::-webkit-scrollbar-thumb]:bg-[#5fd3ad]"
           >
             <div className="px-2 pb-1.5 border-b border-[#2c3532]/60">
               {!isCreatingFolder ? (

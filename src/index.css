@@ -3,8 +3,13 @@
 :root {
   /* =========================================================================
      HUNBATZ UNIFIED DESIGN SYSTEM TOKENS (GROUP MEGA-UPDATE ARCHITECTURE)
-     All core visual properties are centralized here for one-touch global skinning
      ========================================================================= */
+
+  /* Safe Area Insets for Mobile / Android / iOS / Tauri */
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
 
   /* Typography Families */
   --font-display: 'Cinzel', serif;
@@ -224,4 +229,18 @@
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--ui-accent-jade-mid);
+}
+
+/* Safe-area utilities for notched phones / Android status bar */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.pl-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+.pr-safe {
+  padding-right: env(safe-area-inset-right, 0px);
 }

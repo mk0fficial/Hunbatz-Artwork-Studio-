@@ -341,7 +341,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
 
   return (
     <div
-      className="absolute top-14 right-16 z-50 w-96 mayan-panel border-2 border-[#2c3532] shadow-[0_16px_50px_rgba(0,0,0,0.95)] p-4 text-[#e6c699] flex flex-col gap-2.5 select-none animate-in fade-in zoom-in-95 duration-150 max-h-[84vh]"
+      className="fixed top-14 inset-x-2 sm:inset-x-auto sm:right-4 lg:right-16 z-50 w-auto sm:w-96 mayan-panel border-2 border-[#2c3532] shadow-[0_16px_50px_rgba(0,0,0,0.95)] p-3 sm:p-4 text-[#e6c699] flex flex-col gap-2.5 select-none animate-in fade-in zoom-in-95 duration-150 max-h-[calc(100vh-4.5rem)]"
       onClick={(e) => {
         e.stopPropagation();
         setContextMenuLayerId(null);
@@ -351,7 +351,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
       <MayanCornerBrackets size={16} color="#b89058" />
 
       {/* Header Actions Strip */}
-      <div className="flex items-center justify-between pb-2 border-b border-[#2c3532]">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#2c3532]">
         <div className="flex items-center gap-1.5">
           <LayersIcon size={16} className="text-[#b89058]" />
           <span className="text-xs font-mayan font-bold uppercase tracking-wider text-[#b89058]">
@@ -359,7 +359,7 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
           {/* + Group Folder Button / Group Selected */}
           {(onAddGroup || onGroupSelectedLayers) && (
             <button

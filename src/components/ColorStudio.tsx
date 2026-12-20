@@ -210,7 +210,7 @@ export const ColorStudio: React.FC<ColorStudioProps> = ({
 
   return (
     <div
-      className="absolute top-14 right-4 z-50 w-84 mayan-panel p-4 text-[#e6c699] flex flex-col gap-3 select-none animate-in fade-in zoom-in-95 duration-150 shadow-[0_16px_50px_rgba(0,0,0,0.95)]"
+      className="fixed top-14 inset-x-2 sm:inset-x-auto sm:right-4 z-50 w-auto sm:w-84 max-h-[calc(100vh-4.5rem)] overflow-y-auto mayan-panel p-4 text-[#e6c699] flex flex-col gap-3 select-none animate-in fade-in zoom-in-95 duration-150 shadow-[0_16px_50px_rgba(0,0,0,0.95)]"
       onClick={(e) => e.stopPropagation()}
     >
       <MayanCornerBrackets size={16} color="#b89058" />

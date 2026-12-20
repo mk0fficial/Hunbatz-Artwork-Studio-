@@ -774,4 +774,5 @@ export type ActiveAdjustment =
   | 'dither_suite'
   | 'thermal'
   | 'channel_extractor'
-  | 'liquify';
+  | 'liquify'
+  | 'relight';

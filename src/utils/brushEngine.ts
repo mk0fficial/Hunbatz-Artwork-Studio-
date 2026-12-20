@@ -170,7 +170,7 @@ export function getPatternImageData(
       const c = document.createElement('canvas');
       c.width = source.naturalWidth;
       c.height = source.naturalHeight;
-      const ctx = c.getContext('2d');
+      const ctx = c.getContext('2d', { willReadFrequently: true });
       if (!ctx) return null;
       ctx.drawImage(source, 0, 0);
       const data = ctx.getImageData(0, 0, c.width, c.height);
@@ -178,7 +178,7 @@ export function getPatternImageData(
       return data;
     } else {
       if (source.width <= 0 || source.height <= 0) return null;
-      const ctx = source.getContext('2d');
+      const ctx = source.getContext('2d', { willReadFrequently: true });
       if (!ctx) return null;
       const data = ctx.getImageData(0, 0, source.width, source.height);
       patternImageDataCache.set(source, data);
@@ -220,7 +220,7 @@ export function getKritaPatternCanvas(patternId: string): HTMLCanvasElement | nu
       const c = document.createElement('canvas');
       c.width = img.naturalWidth || 64;
       c.height = img.naturalHeight || 64;
-      const cCtx = c.getContext('2d')!;
+      const cCtx = c.getContext('2d', { willReadFrequently: true })!;
       cCtx.drawImage(img, 0, 0);
       const imgData = cCtx.getImageData(0, 0, c.width, c.height);
       const d = imgData.data;
@@ -382,7 +382,7 @@ function getDabBuffer(size: number): { canvas: HTMLCanvasElement; ctx: CanvasRen
   const dim = Math.max(8, Math.ceil(size));
   if (!dabBufferCanvas) {
     dabBufferCanvas = document.createElement('canvas');
-    dabBufferCtx = dabBufferCanvas.getContext('2d')!;
+    dabBufferCtx = dabBufferCanvas.getContext('2d', { willReadFrequently: true })!;
   }
   if (dabBufferCanvas.width < dim || dabBufferCanvas.height < dim) {
     dabBufferCanvas.width = Math.max(dim, 256);
@@ -419,7 +419,7 @@ function getSecondaryDabBuffer(size: number): { canvas: HTMLCanvasElement; ctx: 
   const dim = Math.max(8, Math.ceil(size));
   if (!secondaryDabBufferCanvas) {
     secondaryDabBufferCanvas = document.createElement('canvas');
-    secondaryDabBufferCtx = secondaryDabBufferCanvas.getContext('2d')!;
+    secondaryDabBufferCtx = secondaryDabBufferCanvas.getContext('2d', { willReadFrequently: true })!;
   }
   if (secondaryDabBufferCanvas.width < dim || secondaryDabBufferCanvas.height < dim) {
     secondaryDabBufferCanvas.width = Math.max(dim, 256);

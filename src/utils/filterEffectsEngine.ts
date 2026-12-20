@@ -5,6 +5,7 @@
 
 import { applyVhsFilter, applyLedScreen } from './glitchStudioEngine';
 import { applyThermalEffectToImageData } from './canvasAdjustments';
+import { runGpuFilterPass } from './gpuFilterEngine';
 
 export interface FilterParams {
   amount: number; // 0 to 100
@@ -20,7 +21,7 @@ function cloneCanvas(src: HTMLCanvasElement): { canvas: HTMLCanvasElement; ctx: 
   const canvas = document.createElement('canvas');
   canvas.width = src.width;
   canvas.height = src.height;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
   ctx.drawImage(src, 0, 0);
   return { canvas, ctx };
 }
@@ -47,7 +48,14 @@ export function applyRgbOffset(
 
   if (redShift === 0 && greenShift === 0 && blueShift === 0) return canvas;
 
-  const srcImg = src.getContext('2d')!.getImageData(0, 0, w, h);
+  const gpuOut = runGpuFilterPass(src, 'rgb_offset', {
+    p0: redShift / Math.max(1, w),
+    p1: greenShift / Math.max(1, w),
+    p2: blueShift / Math.max(1, w),
+  });
+  if (gpuOut) return gpuOut;
+
+  const srcImg = src.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h);
   const outImg = ctx.createImageData(w, h);
   const s = srcImg.data;
   const o = outImg.data;
@@ -422,7 +430,12 @@ export function applyChromaticAberration(src: HTMLCanvasElement, amount: number)
   const shift = Math.max(0, Math.min(maxShift, Math.round((amount / 100) * maxShift)));
   if (shift === 0) return canvas;
 
-  const srcCtx = src.getContext('2d')!;
+  const gpuOut = runGpuFilterPass(src, 'chromatic_aberration', {
+    p0: Math.max(0, Math.min(1, amount / 100)),
+  });
+  if (gpuOut) return gpuOut;
+
+  const srcCtx = src.getContext('2d', { willReadFrequently: true })!;
   const srcImg = srcCtx.getImageData(0, 0, w, h);
   const outImg = ctx.createImageData(w, h);
   const s = srcImg.data;
@@ -461,6 +474,15 @@ export function applyChromaticAberration(src: HTMLCanvasElement, amount: number)
  * 7. Bloom Effect
  */
 export function applyBloom(src: HTMLCanvasElement, intensity: number, threshold: number = 50): HTMLCanvasElement {
+  if (intensity <= 0) return cloneCanvas(src).canvas;
+
+  const gpuOut = runGpuFilterPass(src, 'bloom', {
+    p0: Math.max(0, Math.min(2, (intensity / 100) * 1.4)),
+    p1: Math.max(0, Math.min(1, threshold / 100)),
+    p2: Math.max(4, Math.round((intensity / 100) * 26)),
+  });
+  if (gpuOut) return gpuOut;
+
   const { canvas, ctx } = cloneCanvas(src);
   const w = canvas.width;
   const h = canvas.height;
@@ -469,7 +491,7 @@ export function applyBloom(src: HTMLCanvasElement, intensity: number, threshold:
   const hlCanvas = document.createElement('canvas');
   hlCanvas.width = w;
   hlCanvas.height = h;
-  const hlCtx = hlCanvas.getContext('2d')!;
+  const hlCtx = hlCanvas.getContext('2d', { willReadFrequently: true })!;
   hlCtx.drawImage(src, 0, 0);
 
   const imgData = hlCtx.getImageData(0, 0, w, h);
@@ -833,13 +855,22 @@ export function applyChannelExtractor(
  * 9. Motion Blur
  */
 export function applyMotionBlur(src: HTMLCanvasElement, distance: number, angleDeg: number = 0): HTMLCanvasElement {
+  if (distance <= 0) return cloneCanvas(src).canvas;
+  const rad = (angleDeg * Math.PI) / 180;
+  const stepX = Math.cos(rad);
+  const stepY = Math.sin(rad);
+
+  const gpuOut = runGpuFilterPass(src, 'motion_blur', {
+    p0: Math.max(2, (distance / 100) * 28),
+    p1: stepX,
+    p2: stepY,
+  });
+  if (gpuOut) return gpuOut;
+
   const { canvas, ctx } = cloneCanvas(src);
   const w = canvas.width;
   const h = canvas.height;
   const steps = Math.max(2, Math.round((distance / 100) * 25));
-  const rad = (angleDeg * Math.PI) / 180;
-  const stepX = Math.cos(rad);
-  const stepY = Math.sin(rad);
 
   ctx.clearRect(0, 0, w, h);
   ctx.globalAlpha = 1 / steps;
@@ -1369,10 +1400,13 @@ export function applyPosterEdges(
  * 20. Pixelate / Mosaic
  */
 export function applyPixelate(src: HTMLCanvasElement, cellSize: number = 12): HTMLCanvasElement {
+  const size = Math.max(2, Math.round(cellSize));
+  const gpuOut = runGpuFilterPass(src, 'pixelate', { p0: size });
+  if (gpuOut) return gpuOut;
+
   const { canvas, ctx } = cloneCanvas(src);
   const w = canvas.width;
   const h = canvas.height;
-  const size = Math.max(2, Math.round(cellSize));
 
   ctx.imageSmoothingEnabled = false;
   // Scaled down
@@ -1609,8 +1643,16 @@ export function applyUnsharpMask(
   radius: number = 2.0,
   threshold: number = 0
 ): HTMLCanvasElement {
+  if (amount <= 0) return cloneCanvas(src).canvas;
+
+  const gpuOut = runGpuFilterPass(src, 'unsharp_mask', {
+    p0: Math.max(0, Math.min(4, amount / 100)),
+    p1: Math.max(0.5, radius),
+    p2: Math.max(0, Math.min(1, threshold / 255)),
+  });
+  if (gpuOut) return gpuOut;
+
   const { canvas, ctx } = cloneCanvas(src);
-  if (amount <= 0) return canvas;
   const w = canvas.width;
   const h = canvas.height;
 
@@ -1618,11 +1660,11 @@ export function applyUnsharpMask(
   const blurCanvas = document.createElement('canvas');
   blurCanvas.width = w;
   blurCanvas.height = h;
-  const bCtx = blurCanvas.getContext('2d')!;
+  const bCtx = blurCanvas.getContext('2d', { willReadFrequently: true })!;
   bCtx.filter = `blur(${Math.max(0.5, radius)}px)`;
   bCtx.drawImage(src, 0, 0);
 
-  const origData = src.getContext('2d')!.getImageData(0, 0, w, h).data;
+  const origData = src.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h).data;
   const blurData = bCtx.getImageData(0, 0, w, h).data;
   const outImg = ctx.createImageData(w, h);
   const outData = outImg.data;
